@@ -1,0 +1,1752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gene-Specific Variant Analysis</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        .container {
+            max-width: 100%;
+            margin: 20px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(10px);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
+            color: white;
+            padding: 40px;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .header::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: repeating-linear-gradient(
+                45deg,
+                transparent,
+                transparent 10px,
+                rgba(255, 255, 255, 0.05) 10px,
+                rgba(255, 255, 255, 0.05) 20px
+            );
+            animation: float 20s infinite linear;
+        }
+
+        @keyframes float {
+            0% { transform: translate(-50%, -50%) rotate(0deg); }
+            100% { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            position: relative;
+            z-index: 1;
+        }
+
+        .header .subtitle {
+            font-size: 1.2em;
+            opacity: 0.9;
+            position: relative;
+            z-index: 1;
+        }
+
+        
+        .gene-selector {
+            background: #f8f9fa;
+            border-bottom: 1px solid #dee2e6;
+            padding: 20px 40px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .gene-selector label {
+            font-weight: bold;
+            color: #2c3e50;
+            font-size: 1.1em;
+        }
+
+        .gene-selector select {
+            padding: 10px 15px;
+            border: 1px solid #ced4da;
+            border-radius: 8px;
+            background-color: white;
+            font-size: 16px;
+            cursor: pointer;
+            transition: border-color 0.3s ease, box-shadow 0.3s ease;
+            min-width: 200px;
+        }
+
+        .gene-selector select:focus {
+            outline: none;
+            border-color: #3498db;
+            box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.25);
+        }
+
+        .gene-selector select:hover {
+            border-color: #3498db;
+        }
+
+        .content {
+            padding: 40px;
+        }
+
+        .content-wrapper {
+            display: none;
+        }
+
+        .content-wrapper.active {
+            display: block;
+        }
+
+        .table-section {
+            margin-bottom: 50px;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            overflow-y: visible;
+        }
+
+        .table-section:hover {
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
+        }
+
+        .table-header {
+            background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+            color: white;
+            padding: 20px 30px;
+            font-size: 1.3em;
+            font-weight: bold;
+            position: relative;
+        }
+
+        .table-header.core { background: linear-gradient(135deg, #e74c3c 0%, #c0392b 100%); }
+        .table-header.inheritance { background: linear-gradient(135deg, #f39c12 0%, #e67e22 100%); }
+        .table-header.vep { background: linear-gradient(135deg, #9b59b6 0%, #8e44ad 100%); }
+        .table-header.other-predictors { background: linear-gradient(135deg, #8e44ad 0%, #7c3aed 100%); }
+        .table-header.gene { background: linear-gradient(135deg, #1abc9c 0%, #16a085 100%); }
+        .table-header.freq { background: linear-gradient(135deg, #3498db 0%, #2980b9 100%); }
+        .table-header.clinical { background: linear-gradient(135deg, #27ae60 0%, #2ecc71 100%); }
+        .table-header.remaining { background: linear-gradient(135deg, #95a5a6 0%, #7f8c8d 100%); }
+
+        .table-container {
+            overflow-x: auto;
+            overflow-y: auto;
+            position: relative;
+        }
+
+        .undiagnosed-star {
+            color: #ff6b35 !important;
+            font-size: 16px !important;
+            font-weight: bold !important;
+            margin-right: 8px !important;
+            position: absolute !important;
+            left: -20px !important;
+            top: 50% !important;
+            transform: translateY(-50%) !important;
+            z-index: 10;
+        }
+
+        /* Ensure table rows can contain absolutely positioned elements */
+        tbody tr {
+            position: relative;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9em;
+            margin-left: 25px;
+        }
+
+        th {
+            background: linear-gradient(135deg, #34495e 0%, #2c3e50 100%);
+            color: white;
+            padding: 8px;
+            text-align: left;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            border-right: 1px solid rgba(255, 255, 255, 0.1);
+            position: relative;
+        }
+
+        /* Filter Button Styles */
+        .filter-btn {
+            position: absolute;
+            right: 5px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+
+        .filter-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            border-color: rgba(255, 255, 255, 0.5);
+        }
+
+        .filter-btn.active {
+            background: #3498db;
+            border-color: #2980b9;
+        }
+
+        /* Filter Dropdown */
+        .filter-dropdown {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            z-index: 5000;
+            display: none;
+            min-width: 300px;
+            max-width: 400px;
+            width: max-content;
+            transform: translateX(-50%);
+            left: 50%;
+        }
+
+        .filter-dropdown.show {
+            display: block;
+        }
+
+        .filter-header {
+            padding: 8px 12px;
+            background: #f8f9fa;
+            border-bottom: 1px solid #eee;
+            font-weight: bold;
+            color: #333;
+            font-size: 12px;
+        }
+
+        .filter-type-selector {
+            padding: 8px 12px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .filter-type {
+            width: 100%;
+            padding: 4px 8px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+
+        .filter-content {
+            max-height: 350px;
+        }
+
+        .filter-controls {
+            padding: 8px 12px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .filter-search {
+            width: 100%;
+            padding: 5px 8px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+
+        .filter-actions {
+            display: flex;
+            gap: 4px;
+        }
+
+        .filter-action-btn {
+            flex: 1;
+            padding: 4px 8px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 11px;
+            transition: all 0.2s ease;
+        }
+
+        .filter-action-btn:hover {
+            background: #f8f9fa;
+        }
+
+        .filter-options {
+            max-height: 200px;
+        }
+
+        .filter-option {
+            display: flex;
+            align-items: center;
+            padding: 6px 12px;
+            cursor: pointer;
+            font-size: 12px;
+            color: #333;
+            border-bottom: 1px solid #f5f5f5;
+            gap: 8px;
+        }
+
+        .filter-option:hover {
+            background: #f8f9fa;
+        }
+
+        .filter-option input[type="checkbox"] {
+            margin: 0;
+        }
+
+        .filter-separator {
+            width: 100%;
+            height: 1px;
+            background-color: #a09e9e;
+            margin: 8px 0;
+            border-radius: 1px;
+        }
+
+        /* Text and Numeric Filter Controls */
+        .text-filter-controls,
+        .numeric-filter-controls {
+            padding: 8px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .text-operator,
+        .numeric-operator,
+        .text-filter-input,
+        .numeric-filter-input {
+            padding: 4px 8px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+
+        /* Left-aligned for first few columns to prevent cutoff */
+        th:first-child .filter-dropdown,
+        th:nth-child(2) .filter-dropdown,
+        th:nth-child(3) .filter-dropdown {
+            left: 0;
+            transform: none;
+        }
+        th:nth-last-child(0) .filter-dropdown,
+        th:nth-last-child(1) .filter-dropdown,
+        th:nth-last-child(2) .filter-dropdown {
+            right: 0;
+            left: auto;
+            transform: none;
+        }
+
+        /* Modify width of first and second columns */
+        table td:nth-child(1),
+        table th:nth-child(1) {
+            min-width: 145px;
+            word-break: break-word;
+            white-space: normal;
+        }
+        table td:nth-child(2),
+        table th:nth-child(2) {
+            min-width: 125px;
+            word-break: break-word;
+            white-space: normal;
+        }
+
+        /* Table Row Styles */
+        td {
+            padding: 10px 8px;
+            transition: background-color 0.2s ease;
+            border: 1px solid lightgray;
+            border-collapse: collapse;
+        }
+
+        tr:hover td {
+            background-color: #f8f9fa;
+        }
+
+        tr:nth-child(even) td {
+            background-color: #fafafa;
+        }
+
+        tr:nth-child(even):hover td {
+            background-color: #f0f0f0;
+        }
+
+        tr.filtered-out {
+            display: none;
+        }
+
+        /* Specific column styling */
+        td:first-child {
+            font-weight: 600;
+            color: #2c3e50;
+        }
+
+        /* Color coding for impact levels */
+        .impact-high { color: #e74c3c; font-weight: bold; }
+        .impact-moderate { color: #f39c12; font-weight: bold; }
+        .impact-low { color: #27ae60; }
+        .impact-modifier { color: #95a5a6; }
+
+        /* Filter status styling */
+        .filter-pass { color: #27ae60; font-weight: bold; }
+        .filter-fail { color: #e74c3c; font-weight: bold; }
+
+        /* Frequency styling */
+        .freq-rare { color: #e74c3c; font-weight: bold; }
+        .freq-common { color: #f39c12; }
+        .freq-very-common { color: #27ae60; }
+
+        .footer {
+            background: #2c3e50;
+            color: white;
+            text-align: center;
+            padding: 20px;
+            margin-top: 40px;
+        }
+
+        /* Scrollbar styling */
+        .table-container::-webkit-scrollbar,
+        .filter-dropdown::-webkit-scrollbar {
+            width: 6px;
+            height: 8px;
+        }
+
+        .table-container::-webkit-scrollbar-track,
+        .filter-dropdown::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .table-container::-webkit-scrollbar-thumb,
+        .filter-dropdown::-webkit-scrollbar-thumb {
+            background: #c1c1c1;
+            border-radius: 4px;
+        }
+
+        .table-container::-webkit-scrollbar-thumb:hover,
+        .filter-dropdown::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8;
+        }
+        .table-description {
+            background: #f8f9fa;
+            padding: 15px 30px;
+            font-style: italic;
+            color: #666;
+            border-left: 4px solid #3498db;
+        }
+
+        /* Stats */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 15px;
+            padding: 20px;
+            background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+            color: white;
+            font-family: sans-serif;
+            align-items: center;
+            }
+
+        .grid-item {
+            background: rgba(0, 0, 0, 0.2);
+            backdrop-filter: blur(10px);
+            color: white;
+            padding: 15px;
+            border: 2px solid rgba(255, 255, 255, 0.4);
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        .merged-header {
+            grid-row: span 2;
+            text-align: center;
+            font-size: 1.4em;
+            background: rgba(0, 0, 0, 0.25);
+            backdrop-filter: blur(10px);
+            color: white;
+        }
+
+        .stat-number {
+            font-size: 1.6em;
+            font-weight: bold;
+        }
+
+        .stat-label {
+            font-size: 0.9em;
+            color: #ccc;
+            margin-top: 4px;
+        }
+
+        /* Responsive design */
+        @media (max-width: 768px) {
+            .container {
+                margin: 10px;
+            }
+
+            .header {
+                padding: 20px;
+            }
+
+            .header h1 {
+                font-size: 1.8em;
+            }
+
+            .content {
+                padding: 40px;
+            }
+
+            .gene-selector {
+                padding: 15px 20px;
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 10px;
+            }
+
+            .gene-selector select {
+                min-width: 100%;
+            }
+
+            table {
+                font-size: 0.8em;
+            }
+
+            th, td {
+                padding: 8px 4px;
+            }
+        }
+               
+        /* Stationary button styles */
+        .stationary-button {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background-color: #007bff;
+            color: white;
+            padding: 12px 20px;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: bold;
+            box-shadow: 0 2px 10px rgba(0, 123, 255, 0.3);
+            transition: all 0.3s ease;
+            z-index: 1000;
+            border: none;
+            cursor: pointer;
+        }
+
+        .stationary-button:hover {
+            background-color: #0056b3;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0, 123, 255, 0.4);
+        }
+
+        .stationary-button:active {
+            transform: translateY(0);
+        }
+        /* Sidebar Styles */
+        .sidebar {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 320px;
+            height: 100vh;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            box-shadow: 2px 0 20px rgba(0, 0, 0, 0.1);
+            z-index: 1000;
+            transition: transform 0.3s ease;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .sidebar.collapsed {
+            transform: translateX(-280px);
+        }
+
+        .sidebar-header {
+            background: #34495e;
+            color: white;
+            padding: 20px;
+            flex-shrink: 0;
+        }
+
+        .sidebar-header h3 {
+            margin: 0;
+            font-size: 1.2em;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .sidebar-content {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+        }
+
+        .sidebar-gene-selector {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        .sidebar-gene-selector label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #2c3e50;
+            font-size: 0.9em;
+        }
+
+        .sidebar-gene-selector select {
+            width: 100%;
+            padding: 8px 12px;
+            border: 1px solid #ced4da;
+            border-radius: 4px;
+            background-color: white;
+            font-size: 14px;
+            cursor: pointer;
+            transition: border-color 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .sidebar-gene-selector select:focus {
+            outline: none;
+            border-color: #3498db;
+            box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.25);
+        }
+
+        .sidebar-gene-selector select:hover {
+            border-color: #3498db;
+        }
+
+        /* Toggle Button */
+        .sidebar-toggle {
+            position: fixed;
+            left: 320px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 40px;
+            height: 60px;
+            background: rgba(44, 62, 80, 0.9);
+            color: white;
+            border: none;
+            border-radius: 0 10px 10px 0;
+            cursor: pointer;
+            font-size: 18px;
+            font-weight: bold;
+            z-index: 1001;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .sidebar-toggle:hover {
+            background: rgba(44, 62, 80, 1);
+        }
+
+        .sidebar.collapsed + .sidebar-toggle {
+            left: 40px;
+        }
+
+        /* Adjust main container for sidebar */
+        body {
+            padding-left: 320px;
+            transition: padding-left 0.3s ease;
+        }
+
+        body.sidebar-collapsed {
+            padding-left: 40px;
+        }
+
+        /* Update container to not have margin when sidebar is present */
+        .container {
+            margin: 20px;
+            margin-left: 0;
+        }
+
+        /* Scrollbar styling for sidebar */
+        .sidebar-content::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .sidebar-content::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .sidebar-content::-webkit-scrollbar-thumb {
+            background: #c1c1c1;
+            border-radius: 4px;
+        }
+
+        .sidebar-content::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8;
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 768px) {
+            .sidebar {
+                width: 280px;
+            }
+
+            .sidebar.collapsed {
+                transform: translateX(-240px);
+            }
+
+            .sidebar-toggle {
+                left: 280px;
+                width: 35px;
+                height: 50px;
+            }
+
+            .sidebar.collapsed + .sidebar-toggle {
+                left: 35px;
+            }
+
+            body {
+                padding-left: 280px;
+            }
+
+            body.sidebar-collapsed {
+                padding-left: 35px;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .sidebar {
+                width: 100vw;
+            }
+
+            .sidebar.collapsed {
+                transform: translateX(-100vw);
+            }
+
+            .sidebar-toggle {
+                left: 0;
+                width: 30px;
+                height: 40px;
+                border-radius: 0 8px 8px 0;
+            }
+
+            body {
+                padding-left: 0;
+            }
+
+            body.sidebar-collapsed {
+                padding-left: 0;
+            }
+        }
+        
+        .nav-links {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .nav-links li {
+            margin-bottom: 8px;
+        }
+
+        .nav-links a {
+            display: block;
+            text-decoration: none;
+            color: #34495e;
+            padding: 12px 15px;
+            border-radius: 8px;
+            transition: all 0.3s ease;
+            font-size: 0.9em;
+        }
+
+        .nav-links a:hover {
+            background: #ecf0f1;
+            transform: translateX(5px);
+        }
+
+        .nav-links a.core { border-left: 4px solid #e74c3c; }
+        .nav-links a.inheritance { border-left: 4px solid #f39c12; }
+        .nav-links a.vep { border-left: 4px solid #9b59b6; }
+        .nav-links a.other-predictors { border-left: 4px solid #8e44ad; }
+        .nav-links a.gene { border-left: 4px solid #1abc9c; }
+        .nav-links a.freq { border-left: 4px solid #3498db; }
+        .nav-links a.clinical { border-left: 4px solid #27ae60; }
+        .nav-links a.remaining { border-left: 4px solid #95a5a6; }
+
+    </style>
+
+</head>
+<body>
+    <a href="{{PER_FAMILY_FPATH}}" class="stationary-button">
+        View per-family report
+    </a>
+
+    <!-- Sidebar -->
+    <nav class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <h3>🧬 Gene Selection</h3>
+        </div>
+        
+        <div class="sidebar-content">
+            <div class="sidebar-gene-selector">
+                <label for="geneSelect">Select Gene:</label>
+                <select id="geneSelect">
+                    <!-- Options will be populated by JavaScript -->
+                </select>
+            </div>
+            <div class="legend-section">
+                <h4>Jump to Table</h4>
+                <ul class="nav-links">
+                    <li><a href="#core_section" class="core">Core Variant Information</a></li>
+                    <li><a href="#inheritance_section" class="inheritance">Inheritance</a></li>
+                    <li><a href="#vep_section" class="vep">VEP Predictions</a></li>
+                    <li><a href="#other_predictors_section" class="other-predictors">Other <i>in silico</i> Predictions</a></li>
+                    <li><a href="#gene_section" class="gene">Transcript & Protein Annotations</a></li>
+                    <li><a href="#freq_section" class="freq">Allele Frequencies</a></li>
+                    <li><a href="#clinical_section" class="clinical">Clinical Information</a></li>
+                    <li><a href="#remaining_section" class="remaining">Other Annotations</a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Toggle Button -->
+    <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()">
+        <span id="toggleIcon">‹</span>
+    </button>
+
+    <div class="container">
+        <!-- Header Section -->
+        <header class="header">
+            <h1>Gene-Specific Variant Analysis</h1>
+            <div class="subtitle"><em>Detailed variant information by gene</em></div>
+        </header>
+
+        <!-- Remove the old gene-selector div from here -->
+
+        <!-- Content Section -->
+        <div class="content">
+            {{TABLE_SECTION}}
+        </div>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>Generated by Gene Variant Analysis Pipeline | Gene-specific variant data</p>
+        </footer>
+    </div>
+    <script>
+        // ----------- FILTER FUNCTIONALITY -----------
+        // Enhanced filter functionality with combinatorial support
+        let activeFilters = {};
+
+        function toggleFilter(btn, columnIndex) {
+            
+            if (btn.closest('th').style.display === 'none') {
+                return; // Don't allow filtering on hidden columns
+            }
+            const dropdown = btn.nextElementSibling;
+            const table = btn.closest('table');
+            const tableId = table.id;
+            
+            // Close other dropdowns
+            document.querySelectorAll('.filter-dropdown.show').forEach(d => {
+                if (d !== dropdown) d.classList.remove('show');
+            });
+            
+            if (dropdown.classList.contains('show')) {
+                dropdown.classList.remove('show');
+                return;
+            }
+            
+            // Show dropdown
+            dropdown.classList.add('show');
+            
+            // Initialize filter for this table if not exists
+            if (!activeFilters[tableId]) {
+                activeFilters[tableId] = {};
+            }
+            if (!activeFilters[tableId][columnIndex]) {
+                activeFilters[tableId][columnIndex] = {
+                    filters: [createDefaultFilter(table, columnIndex)]
+                };
+            }
+            
+            // Populate dropdown
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+        }
+
+        function populateFilterDropdown(dropdown, table, columnIndex, tableId) {
+            const tbody = table.querySelector('tbody');
+            const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+            
+            const values = new Set();
+            let hasNumericValues = false;
+            
+            // Collect unique values and check if column contains numeric data
+            rows.forEach(row => {
+                const cell = row.cells[columnIndex];
+                if (cell) {
+                    const value = cell.textContent.trim();
+                    if (value) {
+                        values.add(value);
+                        if (!isNaN(value) && !isNaN(parseFloat(value))) {
+                            hasNumericValues = true;
+                        }
+                    }
+                }
+            });
+            
+            const sortedValues = Array.from(values).sort((a, b) => {
+                if (hasNumericValues && !isNaN(a) && !isNaN(b)) {
+                    return parseFloat(a) - parseFloat(b);
+                }
+                return a.localeCompare(b);
+            });
+            
+            const currentFilters = activeFilters[tableId][columnIndex].filters;
+            
+            dropdown.innerHTML = `
+                <div class="filter-header">Filter Options</div>
+                <div class="filter-list">
+                    ${currentFilters.map((filter, index) => `
+                        <div class="filter-item" data-filter-index="${index}">
+                            ${index > 0 ? '<div class="filter-separator"></div>' : ''}
+                            <div class="filter-controls">
+                                <select class="filter-type" onchange="changeFilterType('${tableId}', ${columnIndex}, ${index}, this.value)">
+                                    <option value="checkbox" ${filter.type === 'checkbox' ? 'selected' : ''}>Select Values</option>
+                                    <option value="text" ${filter.type === 'text' ? 'selected' : ''}>Text Filter</option>
+                                    ${hasNumericValues ? `<option value="numeric" ${filter.type === 'numeric' ? 'selected' : ''}>Numeric Filter</option>` : ''}
+                                </select>
+                                <button class="remove-filter-btn" onclick="event.stopPropagation(); removeFilter('${tableId}', ${columnIndex}, ${index})" ${currentFilters.length <= 1 ? 'disabled' : ''}>×</button>
+                            </div>
+                            <div class="filter-content">
+                                ${getFilterContent(filter.type, sortedValues, tableId, columnIndex, index, hasNumericValues)}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+                <button class="add-filter-btn" onclick="event.stopPropagation(); addFilter('${tableId}', ${columnIndex})">+ Add Additional Filter</button>
+                <div class="filter-actions">
+                    <button class="filter-action-btn" onclick="clearColumnFilters('${tableId}', ${columnIndex})">Clear Column Filters</button>
+                    <button class="filter-action-btn" onclick="clearAllColumnFilters('${tableId}', ${columnIndex})">Clear All Filters</button>
+                </div>
+            `;
+        }
+
+        function createDefaultFilter(table, columnIndex) {
+            const tbody = table.querySelector('tbody');
+            const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+            const values = new Set();
+            
+            rows.forEach(row => {
+                const cell = row.cells[columnIndex];
+                if (cell) {
+                    const value = cell.textContent.trim();
+                    if (value) values.add(value);
+                }
+            });
+            
+            return {
+                type: 'checkbox',
+                values: values,
+                operator: 'equals',
+                searchValue: ''
+            };
+        }
+
+        function getFilterContent(filterType, sortedValues, tableId, columnIndex, filterIndex, hasNumericValues) {
+            const currentFilter = activeFilters[tableId][columnIndex].filters[filterIndex];
+            
+            switch (filterType) {
+                case 'checkbox':
+                    return `
+                        <div class="checkbox-controls">
+                            <input type="text" class="filter-search" placeholder="Search values..." onkeyup="filterDropdownValues(this)">
+                            <div class="checkbox-actions">
+                                <button class="filter-action-btn" onclick="selectAllFilters('${tableId}', ${columnIndex}, ${filterIndex})">All</button>
+                                <button class="filter-action-btn" onclick="clearAllFilters('${tableId}', ${columnIndex}, ${filterIndex})">None</button>
+                            </div>
+                        </div>
+                        <div class="filter-options">
+                            ${sortedValues.map(value => `
+                                <div class="filter-option" onclick="toggleFilterValue('${tableId}', ${columnIndex}, ${filterIndex}, '${value.replace(/'/g, "\\'")}')">
+                                    <input type="checkbox" ${currentFilter.values.has(value) ? 'checked' : ''}>
+                                    <span>${value}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+                    
+                case 'text':
+                    return `
+                        <div class="text-filter-controls">
+                            <select class="text-operator" onchange="updateFilterOperator('${tableId}', ${columnIndex}, ${filterIndex}, this.value)">
+                                <option value="contains" ${currentFilter.operator === 'contains' ? 'selected' : ''}>Contains</option>
+                                <option value="startsWith" ${currentFilter.operator === 'startsWith' ? 'selected' : ''}>Starts With</option>
+                                <option value="endsWith" ${currentFilter.operator === 'endsWith' ? 'selected' : ''}>Ends With</option>
+                                <option value="equals" ${currentFilter.operator === 'equals' ? 'selected' : ''}>Equals</option>
+                                <option value="notEquals" ${currentFilter.operator === 'notEquals' ? 'selected' : ''}>Not Equals</option>
+                            </select>
+                            <input type="text" class="text-filter-input" placeholder="Enter text..." 
+                                value="${currentFilter.searchValue || ''}"
+                                onkeyup="updateFilterValue('${tableId}', ${columnIndex}, ${filterIndex}, this.value)"
+                                onkeydown="if(event.key==='Enter') applyFilters('${tableId}')">
+                        </div>
+                    `;
+                    
+                case 'numeric':
+                    return `
+                        <div class="numeric-filter-controls">
+                            <select class="numeric-operator" onchange="updateFilterOperator('${tableId}', ${columnIndex}, ${filterIndex}, this.value)">
+                                <option value="equals" ${currentFilter.operator === 'equals' ? 'selected' : ''}>Equals (=)</option>
+                                <option value="notEquals" ${currentFilter.operator === 'notEquals' ? 'selected' : ''}>Not Equals (≠)</option>
+                                <option value="greaterThan" ${currentFilter.operator === 'greaterThan' ? 'selected' : ''}>Greater Than (>)</option>
+                                <option value="greaterThanOrEqual" ${currentFilter.operator === 'greaterThanOrEqual' ? 'selected' : ''}>Greater Than or Equal (≥)</option>
+                                <option value="lessThan" ${currentFilter.operator === 'lessThan' ? 'selected' : ''}>Less Than (<)</option>
+                                <option value="lessThanOrEqual" ${currentFilter.operator === 'lessThanOrEqual' ? 'selected' : ''}>Less Than or Equal (≤)</option>
+                            </select>
+                            <input type="number" class="numeric-filter-input" placeholder="Enter number..." 
+                                value="${currentFilter.searchValue || ''}"
+                                onkeyup="updateFilterValue('${tableId}', ${columnIndex}, ${filterIndex}, this.value)"
+                                onkeydown="if(event.key==='Enter') applyFilters('${tableId}')">
+                        </div>
+                    `;
+                    
+                default:
+                    return '';
+            }
+        }
+
+        function changeFilterType(tableId, columnIndex, filterIndex, filterType) {
+            const table = document.getElementById(tableId);
+            const currentFilter = activeFilters[tableId][columnIndex].filters[filterIndex];
+            
+            // Update filter type and reset values
+            currentFilter.type = filterType;
+            currentFilter.operator = filterType === 'numeric' ? 'equals' : filterType === 'text' ? 'contains' : 'equals';
+            currentFilter.searchValue = '';
+            
+            if (filterType === 'checkbox') {
+                const tbody = table.querySelector('tbody');
+                const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+                const allValues = new Set();
+                
+                rows.forEach(row => {
+                    const cell = row.cells[columnIndex];
+                    if (cell) {
+                        const value = cell.textContent.trim();
+                        if (value) allValues.add(value);
+                    }
+                });
+                
+                currentFilter.values = allValues;
+            } else {
+                currentFilter.values = new Set();
+            }
+            
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+            applyFilters(tableId);
+        }
+
+        function addFilter(tableId, columnIndex) {
+            const table = document.getElementById(tableId);
+            const newFilter = createDefaultFilter(table, columnIndex);
+            activeFilters[tableId][columnIndex].filters.push(newFilter);
+            
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+            applyFilters(tableId);
+        }
+
+        function clearColumnFilters(tableId, columnIndex) {
+            const table = document.getElementById(tableId);
+            const columnFilters = activeFilters[tableId][columnIndex].filters;
+            
+            columnFilters.forEach(filter => {
+                if (filter.type === 'checkbox') {
+                    const tbody = table.querySelector('tbody');
+                    const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+                    const allValues = new Set();
+                    
+                    rows.forEach(row => {
+                        const cell = row.cells[columnIndex];
+                        if (cell) {
+                            const value = cell.textContent.trim();
+                            if (value) allValues.add(value);
+                        }
+                    });
+                    
+                    filter.values = allValues;
+                } else {
+                    filter.searchValue = '';
+                }
+            });
+            
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+            applyFilters(tableId);
+        }
+
+        function removeFilter(tableId, columnIndex, filterIndex) {
+            if (activeFilters[tableId][columnIndex].filters.length <= 1) return;
+            
+            activeFilters[tableId][columnIndex].filters.splice(filterIndex, 1);
+            
+            const table = document.getElementById(tableId);
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+            applyFilters(tableId);
+        }
+
+        function updateFilterOperator(tableId, columnIndex, filterIndex, operator) {
+            activeFilters[tableId][columnIndex].filters[filterIndex].operator = operator;
+            applyFilters(tableId);
+        }
+
+        function updateFilterValue(tableId, columnIndex, filterIndex, value) {
+            activeFilters[tableId][columnIndex].filters[filterIndex].searchValue = value;
+            applyFilters(tableId);
+        }
+
+        function filterDropdownValues(searchInput) {
+            const options = searchInput.closest('.filter-dropdown').querySelectorAll('.filter-option');
+            const searchTerm = searchInput.value.toLowerCase();
+            
+            options.forEach(option => {
+                const text = option.querySelector('span').textContent.toLowerCase();
+                option.style.display = text.includes(searchTerm) ? 'flex' : 'none';
+            });
+        }
+
+        function toggleFilterValue(tableId, columnIndex, filterIndex, value) {
+            const filter = activeFilters[tableId][columnIndex].filters[filterIndex];
+            
+            if (filter.values.has(value)) {
+                filter.values.delete(value);
+            } else {
+                filter.values.add(value);
+            }
+            
+            const option = event.currentTarget;
+            const checkbox = option.querySelector('input[type="checkbox"]');
+            checkbox.checked = filter.values.has(value);
+            
+            applyFilters(tableId);
+        }
+
+        function selectAllFilters(tableId, columnIndex, filterIndex) {
+            const table = document.getElementById(tableId);
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const filterItem = dropdown.querySelector(`[data-filter-index="${filterIndex}"]`);
+            const options = filterItem.querySelectorAll('.filter-option');
+            
+            activeFilters[tableId][columnIndex].filters[filterIndex].values = new Set();
+            
+            options.forEach(option => {
+                if (option.style.display !== 'none') {
+                    const value = option.querySelector('span').textContent;
+                    activeFilters[tableId][columnIndex].filters[filterIndex].values.add(value);
+                    option.querySelector('input[type="checkbox"]').checked = true;
+                }
+            });
+            
+            applyFilters(tableId);
+        }
+
+        function clearAllFilters(tableId, columnIndex, filterIndex) {
+            const table = document.getElementById(tableId);
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const filterItem = dropdown.querySelector(`[data-filter-index="${filterIndex}"]`);
+            const options = filterItem.querySelectorAll('.filter-option');
+            
+            activeFilters[tableId][columnIndex].filters[filterIndex].values = new Set();
+            
+            options.forEach(option => {
+                option.querySelector('input[type="checkbox"]').checked = false;
+            });
+            
+            applyFilters(tableId);
+        }
+
+        function clearAllColumnFilters(tableId, columnIndex) {
+            const table = document.getElementById(tableId);
+            activeFilters[tableId][columnIndex] = {
+                filters: [createDefaultFilter(table, columnIndex)]
+            };
+            
+            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            populateFilterDropdown(dropdown, table, columnIndex, tableId);
+            applyFilters(tableId);
+        }
+
+        function testFilter(cellValue, filter) {
+            if (!filter) return true;
+            
+            switch (filter.type) {
+                case 'checkbox':
+                    if (filter.values.size === 0) return false;
+                    return filter.values.has(cellValue);
+                    
+                case 'text':
+                    if (!filter.searchValue) return true;
+                    
+                    const searchValue = filter.searchValue.toLowerCase();
+                    const cellValueLower = cellValue.toLowerCase();
+                    
+                    switch (filter.operator) {
+                        case 'contains': return cellValueLower.includes(searchValue);
+                        case 'startsWith': return cellValueLower.startsWith(searchValue);
+                        case 'endsWith': return cellValueLower.endsWith(searchValue);
+                        case 'equals': return cellValueLower === searchValue;
+                        case 'notEquals': return cellValueLower !== searchValue;
+                        default: return true;
+                    }
+                    
+                case 'numeric':
+                    if (!filter.searchValue) return true;
+                    
+                    const filterValue = parseFloat(filter.searchValue);
+                    const cellNumValue = parseFloat(cellValue);
+                    
+                    if (isNaN(filterValue) || isNaN(cellNumValue)) return true;
+                    
+                    switch (filter.operator) {
+                        case 'equals': return cellNumValue === filterValue;
+                        case 'notEquals': return cellNumValue !== filterValue;
+                        case 'greaterThan': return cellNumValue > filterValue;
+                        case 'greaterThanOrEqual': return cellNumValue >= filterValue;
+                        case 'lessThan': return cellNumValue < filterValue;
+                        case 'lessThanOrEqual': return cellNumValue <= filterValue;
+                        default: return true;
+                    }
+                    
+                default:
+                    return true;
+            }
+        }
+
+        function applyFilters(tableId) {
+            const table = document.getElementById(tableId);
+            const tbody = table.querySelector('tbody');
+            const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+            
+            rows.forEach(row => {
+                let showRow = true;
+                
+                // Check each column's filters (all filters in a column must pass)
+                for (let columnIndex in activeFilters[tableId]) {
+                    const columnFilters = activeFilters[tableId][columnIndex].filters;
+                    const cellValue = row.cells[columnIndex]?.textContent.trim() || '';
+                    
+                    // All filters for this column must pass (AND logic within column)
+                    const columnPassed = columnFilters.every(filter => testFilter(cellValue, filter));
+                    
+                    if (!columnPassed) {
+                        showRow = false;
+                        break;
+                    }
+                }
+                
+                row.classList.toggle('filtered-out', !showRow);
+            });
+            
+            // Update filter button styling
+            Object.keys(activeFilters[tableId]).forEach(columnIndex => {
+                const btn = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-btn`);
+                const columnFilters = activeFilters[tableId][columnIndex].filters;
+                
+                const hasActiveFilters = columnFilters.some(filter => {
+                    if (filter.type === 'checkbox') {
+                        const table = document.getElementById(tableId);
+                        const tbody = table.querySelector('tbody');
+                        const rows = tbody ? tbody.querySelectorAll('tr') : table.querySelectorAll('tr:not(:first-child)');
+                        const allValues = new Set();
+                        
+                        rows.forEach(row => {
+                            const cell = row.cells[columnIndex];
+                            if (cell) {
+                                const value = cell.textContent.trim();
+                                if (value) allValues.add(value);
+                            }
+                        });
+                        
+                        return filter.values.size > 0 && filter.values.size < allValues.size;
+                    } else {
+                        return filter.searchValue && filter.searchValue.length > 0;
+                    }
+                });
+                
+                btn.classList.toggle('active', hasActiveFilters);
+            });
+        }
+
+        // Clear all active filters when gene changes
+        function clearAllFiltersForGene() {
+            // Get the current gene selection
+            const currentGene = document.getElementById('geneSelect').value;
+            if (!currentGene) return;
+            
+            // Define all possible table suffixes for the current gene
+            const tableSuffixes = [
+                'core_section',
+                'inheritance_section', 
+                'vep_section',
+                'other_predictors_section',
+                'gene_section',
+                'freq_section',
+                'clinical_section',
+                'remaining_section'
+            ];
+            
+            // Clear filters for all tables belonging to this gene
+            tableSuffixes.forEach(suffix => {
+                const tableId = `${currentGene}-${suffix}`;
+                const table = document.getElementById(tableId);
+                
+                if (table) {
+                    // Clear filters from activeFilters object
+                    if (activeFilters[tableId]) {
+                        delete activeFilters[tableId];
+                    }
+                    
+                    // Reset filter button styling
+                    const filterBtns = table.querySelectorAll('.filter-btn');
+                    filterBtns.forEach(btn => {
+                        btn.classList.remove('active');
+                    });
+                    
+                    // Remove filtered-out class from all rows
+                    const rows = table.querySelectorAll('tr.filtered-out');
+                    rows.forEach(row => {
+                        row.classList.remove('filtered-out');
+                    });
+                }
+            });
+        }
+
+        function scrollToVisibleSection(sectionId) {
+            // Assuming visible tables have a class like 'visible' or 'active'
+            const visibleElement = document.querySelector(`#${sectionId}.visible, #${sectionId}.active`);
+            
+            if (visibleElement) {
+                visibleElement.scrollIntoView({ behavior: 'smooth' });
+            }
+        }
+
+        // Update the navigation links to use current gene
+        function updateNavigationLinks() {
+            const currentGene = geneSelect.value;
+            const navLinks = document.querySelectorAll('.nav-links a');
+            
+            navLinks.forEach(link => {
+                const originalHref = link.getAttribute('href');
+                // Extract the section name (remove the # and any existing gene prefix)
+                let sectionName = originalHref.replace('#', '');
+                // If it already has a gene prefix, remove it
+                if (sectionName.includes('-')) {
+                    sectionName = sectionName.replace(/^.*?-/, '');
+                }
+                // Create new href with current gene prefix
+                const newHref = `#${currentGene}-${sectionName}`;
+                link.setAttribute('href', newHref);
+            });
+        }
+
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('.filter-btn') && !e.target.closest('.filter-dropdown')) {
+                document.querySelectorAll('.filter-dropdown.show').forEach(dropdown => {
+                    dropdown.classList.remove('show');
+                });
+            }
+        });
+        function hideEmptyColumns() {
+            // Get all tables in the document
+            const tables = document.querySelectorAll('table');
+            
+            tables.forEach(table => {
+                const thead = table.querySelector('thead');
+                const tbody = table.querySelector('tbody');
+                
+                if (!thead || !tbody) return;
+                
+                const headerRow = thead.querySelector('tr');
+                const headers = headerRow.querySelectorAll('th');
+                const dataRows = tbody.querySelectorAll('tr');
+                
+                // Track which columns should be hidden
+                const columnsToHide = [];
+                
+                // Check each column
+                headers.forEach((header, columnIndex) => {
+                    let hasNonEmptyValue = false;
+                    
+                    // Check all cells in this column
+                    dataRows.forEach(row => {
+                        const cell = row.cells[columnIndex];
+                        if (cell) {
+                            const cellValue = cell.textContent.trim();
+                            // Check if cell has any non-empty content
+                            if (cellValue !== '' && cellValue !== '-' && cellValue !== 'N/A') {
+                                hasNonEmptyValue = true;
+                            }
+                        }
+                    });
+                    
+                    // If no non-empty values found, mark column for hiding
+                    if (!hasNonEmptyValue) {
+                        columnsToHide.push(columnIndex);
+                    }
+                });
+                
+                // Hide the empty columns
+                columnsToHide.forEach(columnIndex => {
+                    // Hide header
+                    const header = headers[columnIndex];
+                    if (header) {
+                        header.style.display = 'none';
+                    }
+                    
+                    // Hide all cells in this column
+                    dataRows.forEach(row => {
+                        const cell = row.cells[columnIndex];
+                        if (cell) {
+                            cell.style.display = 'none';
+                        }
+                    });
+                });
+            });
+        }
+
+        // ----------- DYNAMIC CELL COLORING -----------
+        document.addEventListener('DOMContentLoaded', function() {
+            hideEmptyColumns();
+            const tables = document.querySelectorAll('table');
+            tables.forEach(table => {
+                // Get header row from thead
+                const headerRow = table.querySelector('thead tr');
+                if (!headerRow) return;
+                
+                // Get column indices for specific columns
+                const headers = headerRow.querySelectorAll('th');
+                const columnIndices = {};
+                
+                headers.forEach((header, index) => {
+                    // Extract just the column name, removing the filter button content
+                    const headerText = header.textContent.replace(/▼.*$/, '').trim().toLowerCase();
+                    columnIndices[headerText] = index;
+                });
+                
+                // Process data rows from tbody
+                const dataRows = table.querySelectorAll('tbody tr');
+                dataRows.forEach(row => {
+                    const cells = row.querySelectorAll('td');
+                    
+                    cells.forEach((cell, cellIndex) => {
+                        const text = cell.textContent.trim().toLowerCase();
+                        
+                        // VEP score column styling
+                        if (cellIndex === columnIndices['alphamissense_score']) {
+                            const score = parseFloat(text);
+                            if (!isNaN(score)) {
+                                if (score > 0.972) {
+                                    cell.style.backgroundColor = '#ffcccc';
+                                    cell.style.color = '#cc0000';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score > 0.906) {
+                                    cell.style.backgroundColor = '#fcbf9d';
+                                    cell.style.color = '#994d00';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score > 0.792) {
+                                    cell.style.backgroundColor = '#fff2b3';
+                                    cell.style.color = '#666600';
+                                    cell.style.fontWeight = 'bold';
+                                }
+                            }
+                        }
+                        if (cellIndex === columnIndices['varity_r_score']) {
+                            const score = parseFloat(text);
+                            if (!isNaN(score)) {
+                                if (score > 0.915) {
+                                    cell.style.backgroundColor = '#ffcccc';
+                                    cell.style.color = '#cc0000';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score > 0.842) {
+                                    cell.style.backgroundColor = '#fcbf9d';
+                                    cell.style.color = '#994d00';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score > 0.675) {
+                                    cell.style.backgroundColor = '#fff2b3';
+                                    cell.style.color = '#666600';
+                                    cell.style.fontWeight = 'bold';
+                                }
+                            }
+                        }
+                        if (cellIndex === columnIndices['esm1b_score']) {
+                            const score = parseFloat(text);
+                            if (!isNaN(score)) {
+                                if (score < -14.0) {
+                                    cell.style.backgroundColor = '#ffcccc';
+                                    cell.style.color = '#cc0000';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score < -12.2) {
+                                    cell.style.backgroundColor = '#fcbf9d';
+                                    cell.style.color = '#994d00';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score < -10.7) {
+                                    cell.style.backgroundColor = '#fff2b3';
+                                    cell.style.color = '#666600';
+                                    cell.style.fontWeight = 'bold';
+                                }
+                            }
+                        }
+                        if (cellIndex === columnIndices['cadd_phred_score']) {
+                            const score = parseFloat(text);
+                            if (!isNaN(score)) {
+                                if (score > 30) {
+                                    cell.style.backgroundColor = '#fcbf9d';
+                                    cell.style.color = '#994d00';
+                                    cell.style.fontWeight = 'bold';
+                                } else if (score > 26) {
+                                    cell.style.backgroundColor = '#fff2b3';
+                                    cell.style.color = '#666600';
+                                    cell.style.fontWeight = 'bold';
+                                }
+                            }
+                        }
+                        
+                        // Impact column styling
+                        if (cellIndex === columnIndices['impact']) {
+                            if (text === 'high') {
+                                cell.classList.add('impact-high');
+                            } else if (text === 'moderate') {
+                                cell.classList.add('impact-moderate');
+                            } else if (text === 'low') {
+                                cell.classList.add('impact-low');
+                            } else if (text === 'modifier') {
+                                cell.classList.add('impact-modifier');
+                            }
+                        }
+                        
+                        // Filter column styling
+                        if (cellIndex === columnIndices['filter']) {
+                            if (text === 'pass') {
+                                cell.classList.add('filter-pass');
+                            } else if (text.startsWith('gatk') || text.includes('filter')) {
+                                cell.classList.add('filter-fail');
+                            }
+                        }
+                    });
+                });
+            });
+        });
+
+        // ----------- UNDIAGNOSED VARIANT STAR INDICATOR -----------
+        document.addEventListener('DOMContentLoaded', function() {
+            const tables = document.querySelectorAll('table');
+            
+            tables.forEach(table => {
+                // Get header row from thead
+                const headerRow = table.querySelector('thead tr');
+                if (!headerRow) return;
+                
+                // Find the undiagnosed_variant column
+                const headers = headerRow.querySelectorAll('th');
+                let undiagnosedColumnIndex = -1;
+                
+                headers.forEach((header, index) => {
+                    const headerText = header.textContent.replace(/▼.*$/, '').trim().toLowerCase();
+                    if (headerText === 'undiagnosed_variant') {
+                        undiagnosedColumnIndex = index;
+                    }
+                });
+                
+                // If undiagnosed_variant column exists, process it
+                if (undiagnosedColumnIndex !== -1) {
+                    // Hide the header column
+                    headers[undiagnosedColumnIndex].style.display = 'none';
+                    
+                    // Process data rows from tbody
+                    const dataRows = table.querySelectorAll('tbody tr');
+                    dataRows.forEach(row => {
+                        const cells = row.querySelectorAll('td');
+                        const undiagnosedCell = cells[undiagnosedColumnIndex];
+                        
+                        if (undiagnosedCell) {
+                            const value = undiagnosedCell.textContent.trim().toLowerCase();
+                            
+                            // Hide the data cell
+                            undiagnosedCell.style.display = 'none';
+                            
+                            // Add star indicator if value is true
+                            if (value === 'true' || value === '1' || value === 'yes') {
+                                // Create star element if it doesn't exist
+                                let starIndicator = row.querySelector('.undiagnosed-star');
+                                if (!starIndicator) {
+                                    starIndicator = document.createElement('span');
+                                    starIndicator.className = 'undiagnosed-star';
+                                    starIndicator.innerHTML = '★';
+                                    starIndicator.style.cssText = `
+                                        color: #ff6b35;
+                                        font-size: 16px;
+                                        font-weight: bold;
+                                        margin-right: 8px;
+                                        position: absolute;
+                                        left: -25px;
+                                        top: 50%;
+                                        transform: translateY(-50%);
+                                    `;
+                                    starIndicator.title = 'This variant is found in the undiagnosed cohort';
+                                    // Add click event for mobile/touch devices
+                                    starIndicator.addEventListener('click', function(e) {
+                                        e.stopPropagation();
+                                        alert('This variant is found in the undiagnosed cohort');
+                                    });
+                                    // Make the row position relative for absolute positioning
+                                    row.style.position = 'relative';
+                                    row.appendChild(starIndicator);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        });
+
+        // ----------- GENE SELECTOR FUNCTIONALITY -----------
+        const DEFAULT_GENE = {{DEFAULT_GENE}};
+        const GENE_LIST = {{GENE_LIST}};
+
+        // Get the dropdown element
+        const geneSelect = document.getElementById('geneSelect');
+
+        // Sidebar toggle functionality
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebar');
+            const toggleIcon = document.getElementById('toggleIcon');
+            
+            sidebar.classList.toggle('collapsed');
+            document.body.classList.toggle('sidebar-collapsed');
+            
+            // Change arrow direction
+            if (sidebar.classList.contains('collapsed')) {
+                toggleIcon.innerHTML = '›';
+            } else {
+                toggleIcon.innerHTML = '‹';
+            }
+        }
+
+        // Function to populate dropdown options
+        function populateGeneDropdown() {
+            if (!geneSelect) {
+                console.error('Gene select dropdown not found');
+                return;
+            }
+            
+            // Clear existing options
+            geneSelect.innerHTML = '';
+            
+            // Add options for each gene from the provided list
+            GENE_LIST.forEach(geneName => {
+                const option = document.createElement('option');
+                option.value = geneName;
+                option.textContent = geneName;
+                
+                // Set default selection
+                if (geneName === DEFAULT_GENE) {
+                    option.selected = true;
+                }
+                
+                geneSelect.appendChild(option);
+            });
+        }
+
+        // Function to show selected gene tables and hide others
+        function showGeneTable(selectedGene) {
+            console.log('Switching to gene:', selectedGene);
+
+            // Hide all content wrappers
+            document.querySelectorAll('.content-wrapper').forEach(wrapper => {
+                wrapper.classList.remove('active');
+            });
+
+            // Show the one matching the selected gene
+            const selectedWrapper = document.getElementById(selectedGene);
+            if (selectedWrapper) {
+                selectedWrapper.classList.add('active');
+                console.log(`✓ Showing content for gene: ${selectedGene}`);
+            } else {
+                console.warn(`⚠️ No content-wrapper found for gene "${selectedGene}"`);
+            }
+        }
+
+
+
+        // Event listener for dropdown changes
+        if (geneSelect) {
+            geneSelect.addEventListener('change', function() {
+                clearAllFiltersForGene(); // Clear filters before switching
+                showGeneTable(this.value);
+                updateNavigationLinks();
+                hideEmptyColumns();
+            });
+        }
+
+        // Initialize the page
+        function init() {
+            console.log('Initializing gene selector...');
+            populateGeneDropdown();
+            showGeneTable(DEFAULT_GENE);
+            updateNavigationLinks();
+        }
+
+        // Run initialization when page loads
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+
+</body>
+</html>

@@ -1,0 +1,1336 @@
+import warnings
+import pandas as pd
+import json
+from pathlib import Path
+import argparse
+import numpy as np 
+import re
+import requests
+import sys
+import ast
+import os
+import html
+from urllib.parse import quote, quote_plus
+
+warnings.simplefilter(action='ignore', category=FutureWarning)
+warnings.simplefilter(action='ignore', category=pd.errors.SettingWithCopyWarning)
+
+PROBAND_FIELD_PATTERN = re.compile(r'^(?:\d+/\d+|\.\/\.|None/None):.*')
+
+
+# Load required data files
+script_dir = os.path.dirname(os.path.abspath(__file__))
+
+known_dominant_genes = ['DNMT3A', 'LMNB1', 'LMNB2', 'DYRK1A', 'SOX5', 'SRCAP', 'GMNN', 'KIF11', 'IGF1R', 'KMT2A', 'KMT2D', 'COG4', 'CREBBP', 'TRIO']
+
+x_genes = ast.literal_eval(open(os.path.join(script_dir, "x_genes.txt")).read())
+uniprot_db_dict = ast.literal_eval(open(os.path.join(script_dir, "hs_uniprot.json")).read())
+gene_dict = ast.literal_eval(open(os.path.join(script_dir, "hs_gene_to_uniprot.json")).read())
+
+''' This part is for helper functions '''
+
+def load_and_process_vase_report(file_path):
+    """Load TSV file and return DataFrame"""
+    try:
+        dfs = pd.read_excel(file_path, sheet_name=None)
+        print(f"Loaded {len(dfs)} families from {file_path}")
+        return dfs
+    except Exception as e:
+        print(f"Error loading file: {e}")
+        return None
+
+def which_strand(strand):
+    if strand == 1:
+        return '1 (F)'
+    elif strand == -1:
+        return '-1 (R)'
+
+def any_score_above_threshold(score_str, threshold, direction):
+    if pd.isna(score_str):
+        return False
+    scores = [float(s) for s in str(score_str).split('&') if s.strip() != '.' and s.strip() != '']
+    if direction == "above":
+        return any(score > threshold for score in scores)
+    elif direction == "below":
+        return any(score < threshold for score in scores)
+    return False
+
+def is_missing_or_empty(value):
+    return pd.isna(value) or value == '' or str(value).strip() == ''
+
+def any_score_above_threshold_or_missing(score_str, threshold, direction="below"):
+    # If missing/empty, consider it as passing (absent from gnomAD)
+    if is_missing_or_empty(score_str):
+        return True
+    
+    try:
+        scores = [float(s.strip()) for s in str(score_str).split('&') if s.strip()]
+        if not scores:  # Empty after splitting/cleaning
+            return True
+            
+        if direction == "above":
+            return any(score > threshold for score in scores)
+        elif direction == "below":
+            return any(score < threshold for score in scores)
+    except (ValueError, TypeError):
+        return True  # Treat parsing errors as missing/absent
+    
+    return False
+
+def uniprot_from_gene_name(gene_name):
+    """
+    Query UniProt for a given gene name and return the first UniProt ID
+    """
+    url = "https://rest.uniprot.org/uniprotkb/search"
+    params = {
+        "query": f"reviewed:true AND organism_id:9606 AND gene:{gene_name}",
+        "format": "tsv"
+    }
+    headers = {
+        "Accept": "text/plain; format=tsv"
+    }
+    
+    try:
+        response = requests.get(url, params=params, headers=headers)
+        response.raise_for_status()
+        
+        lines = response.text.strip().split('\n')
+        if len(lines) >= 2:  # Header + at least one data row
+            # Split by tab and get first column (UniProt ID)
+            uniprot_id = lines[1].split('\t')[0]
+            return uniprot_id
+        else:
+            return ''
+            
+    except requests.RequestException as e:
+        print(f"Error querying UniProt for {gene_name}: {e}", file=sys.stderr)
+        return ''
+
+def get_uniprot_from_gene_df(gene_df, gene_symbol):
+    try:
+        uniprot = gene_df['SWISSPROT'].iloc[0].split(".")[0]
+        if uniprot and (uniprot[0] == 'P' or uniprot[0] == 'Q' or uniprot[0] == 'O' or uniprot[0] == 'A'): # check if its a likely canonical uniprot
+            return uniprot
+    except Exception:
+        pass
+    try:
+        uniprot = gene_df['TREMBL'].iloc[0].split(".")[0]
+        if uniprot and (uniprot[0] == 'P' or uniprot[0] == 'Q' or uniprot[0] == 'O' or uniprot[0] == 'A'): # check if its a likely canonical uniprot
+            return uniprot
+    except Exception as e:
+        pass
+    try:
+        uniprot = uniprot_from_gene_name(gene_symbol)
+        if uniprot:
+            return uniprot
+    except Exception as e:
+        print(f"error getting uniprot for {gene_symbol}, no GO enrichment data available")
+        return ''
+    
+def is_valid_integer(value):
+    try:
+        int(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+def fetch_uniprot_info(uniprot_id):
+    url = f"https://rest.uniprot.org/uniprotkb/{uniprot_id}.json"
+    try:
+        response = requests.get(url)
+        response.raise_for_status()
+        data = response.json()
+        gene_name = data['proteinDescription']['recommendedName']['fullName']['value'] if 'recommendedName' in data['proteinDescription'] else ''
+        gene_length = data['sequence']['length'] if 'sequence' in data else pd.NA
+        return gene_name, gene_length
+    except requests.RequestException as e:
+        print(f"Error fetching UniProt info: {e}", file=sys.stderr)
+        return '', 0
+
+def get_go_enrichments(uniprot):
+    global go_enrichments_df
+    mask = go_enrichments_df['Key'] == uniprot
+    try:
+        f_enrichment = go_enrichments_df[mask]["F_enrichment_norm"].iloc[0]
+        p_enrichment = go_enrichments_df[mask]["P_enrichment_norm"].iloc[0]
+        c_enrichment = go_enrichments_df[mask]["C_enrichment_norm"].iloc[0]
+        return f_enrichment, p_enrichment, c_enrichment, None
+    except Exception as e:
+        return '', '', '', uniprot
+
+def calculate_n_probands(gene_df, genotype):
+    n_probands = 0
+    global probands_list
+    merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
+    for inheritance_dict in merged_proband_columns:
+        for key, value in inheritance_dict.items():
+            if key in probands_list:
+                proband_genotype = value.split(':')[0]
+                if proband_genotype == genotype:
+                    n_probands += 1
+    return n_probands
+
+def calculate_n_comphets(gene_df):
+    n_comp_hets = 0
+    probands_with_variants = []
+    global probands_list
+    merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
+    for inheritance_dict in merged_proband_columns:
+        for key, value in inheritance_dict.items():
+            if key in probands_list:
+                if key not in probands_with_variants:
+                    probands_with_variants.append(key)
+                elif key in probands_with_variants:
+                    n_comp_hets += 1
+    return n_comp_hets
+
+def calculate_n_x_linked_hemizygotes(gene_df):
+    global x_genes
+    global ped_file_df
+    global male_probands_list
+    gene = gene_df['Gene'].iloc[0]
+    if gene in x_genes:
+        merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
+        n_hemizygotes = 0
+        for inheritance_dict in merged_proband_columns:
+            for key, value in inheritance_dict.items():
+                if key in male_probands_list:
+                    proband_genotype = value.split(':')[0]
+                    if proband_genotype == '1/1':
+                        n_hemizygotes += 1
+        return n_hemizygotes
+    elif gene not in x_genes:
+        return 0
+
+
+'''This part is for dataframe processing'''
+
+def create_core_info_table(df, essential_columns):
+    """Create core variant evaluation table"""
+    core_cols = essential_columns + ['qual', 'filter',  'Consequence', 'IMPACT', 'VARIANT_CLASS', 'gnomAD exomes AF', 'gnomAD genomes AF', 'gnomAD_AF']
+
+    available_columns = [col for col in core_cols if col in df.columns]
+    for i in ["gnomAD exomes AF", "gnomAD genomes AF", "gnomAD_AF"]:
+        try:
+            df[i] = df[i].replace("", 0.0)
+        except KeyError:
+            continue # Ignore if column not present
+    return df[available_columns].fillna('')
+
+def create_inheritance_table(df, essential_columns):
+    """Create inheritance and genotype table"""
+    proband_columns = []
+
+    for col in df.columns:
+        if PROBAND_FIELD_PATTERN.match(str(df.iloc[0][col])):
+            col_interpretable = str(col).split('%')[0]
+            proband_columns.append(col_interpretable)
+ 
+    inheritance_columns = essential_columns + ['AC', 'AN', 'merged_proband_columns'] + proband_columns + ['INHERITANCE', 'ALLELE']
+
+    available_columns = [col for col in inheritance_columns if col in df.columns]
+
+    return df[available_columns].fillna('')
+
+def create_vep_scores_table(df, essential_columns):
+    """Create VEP and prediction scores table"""
+    vep_cols = essential_columns + ['AlphaMissense_score', 'ESM1b_score', 'VARITY_R_score', 'CADD_PHRED_score', 'SIFT', 'PolyPhen', 'CADD_PHRED', 'CADD_phred', 'CADD_raw_rankscore', 'DANN_rankscore', 'DANN_score', 'Eigen-phred', 'FATHMM_pred', 'LRT_pred', 'MetaLR_pred', 'MetaSVM_pred', 'MutationAssessor_pred', 'MutationTaster_pred', 'PROVEAN_pred', 'Polyphen2_HVAR_pred', 'SpliceDistance', 'MaxEntScan_alt', 'MaxEntScan_diff', 'phyloP20way_mammalian', 'phastCons20way_mammalian', 'GERP++_RS', 'Eigen-PC-raw_rankscore', 'Eigen-raw_rankscore', 'FATHMM_converted_rankscore', 'GERP++_RS_rankscore', 'GTEx_V6_gene', 'GTEx_V6_tissue', 'LRT_converted_rankscore', 'MetaLR_rankscore', 'MetaSVM_rankscore', 'MutationAssessor_score_rankscore', 'MutationTaster_converted_rankscore', 'PROVEAN_converted_rankscore', 'Polyphen2_HVAR_rankscore', 'fathmm-MKL_coding_pred', 'fathmm-MKL_coding_rankscore', 'phastCons20way_mammalian_rankscore', 'phyloP20way_mammalian_rankscore']
+    available_columns = [col for col in vep_cols if col in df.columns]
+
+    score_columns = ['AlphaMissense_score', 'ESM1b_score', 'VARITY_R_score']
+
+    for col in score_columns:
+        def process_entry(x):
+            if pd.isnull(x) or pd.isna(x):
+                return x  # Keep NaN as-is
+
+            parts = str(x).split('&')
+            # Filter out '.' and empty strings
+            valid_numbers = [float(p) for p in parts if p not in {'.', ''}]
+
+            if valid_numbers:
+                return max(valid_numbers)
+            elif '&' in str(x):
+                return ''  # All values were '.' or ''
+            elif str(x).strip() == '.':
+                return ''  # Single '.' becomes empty string
+            else:
+                try:
+                    return float(x)  # Try convert to float for non-& single numeric values
+                except ValueError:
+                    return x  # Leave as-is if not a float
+        try:
+            df.loc[:, col] = df[col].apply(process_entry)
+        except KeyError:
+            continue
+    df.loc[:, 'CADD_PHRED_score'] = df['CADD_PHRED_score'].round(2) if 'CADD_PHRED_score' in df.columns else None
+
+    return df[available_columns].fillna('')
+
+def create_other_predictors_table(df, essential_columns):
+    """Create prediction scores table"""
+    vep_cols = essential_columns + ['SpliceAI', 'SpliceAI_pred_DS_AG', 'SpliceAI_pred_DS_AL', 'SpliceAI_pred_DS_DG', 'SpliceAI_pred_DS_DL', 'pLI', 'pRec', 'pNull', 'mis_z', 'syn_z', 'LoF', 'LoF_filter', 'LoF_flags', 'LoF_info', 'LoFtool', 'SpliceDistance', 'MaxEntScan_alt', 'MaxEntScan_diff', 'ada_score', 'rf_score']
+    available_columns = [col for col in vep_cols if col in df.columns]
+    return df[available_columns].fillna('')
+
+def create_gene_protein_table(df, essential_columns):
+    """Create gene and protein annotation table"""
+    gene_columns = essential_columns + ['gnomAD_ID', 'UniProt', 'STRAND', 'EXON', 'INTRON', 'Protein Position', 'cDNA_position', 'CDS_position', 'Codons', 'UNIPROT_ISOFORM', 'HGVSc', 'HGVSp', 'TREMBL', 'TSL', 'APPRIS', 'HGNC_ID', 'MANE ID', 'Gencode Transcript ID', 'Gencode Gene ID', 'ENSP', 'UNIPARC', 'BIOTYPE', 'CANONICAL', 'CCDS']
+    gene_columns += ['Feature_type']
+
+    available_columns = [col for col in gene_columns if col in df.columns]
+    return df[available_columns].fillna('')
+
+def create_allele_freq_table(df, essential_columns):
+    """Create detailed allele frequency table"""
+    freq_cols = essential_columns + ['AF', 'gnomAD exomes AF', 'gnomAD genomes AF', 'gnomAD exomes AFR_AF', 
+                                     'gnomAD exomes AMR_AF', 'gnomAD exomes ASJ_AF', 'gnomAD exomes EAS_AF', 
+                                     'gnomAD exomes FIN_AF', 'gnomAD exomes NFE_AF', 'gnomAD exomes MID_AF', 
+                                     'gnomAD exomes OTH_AF', 'gnomAD exomes SAS_AF', 'gnomAD genomes AFR_AF', 
+                                     'gnomAD genomes AMI_AF', 'gnomAD genomes AMR_AF', 'gnomAD genomes ASJ_AF', 
+                                     'gnomAD genomes EAS_AF', 'gnomAD genomes FIN_AF', 'gnomAD genomes MID_AF', 
+                                     'gnomAD genomes NFE_AF', 'gnomAD genomes OTH_AF', 'gnomAD genomes SAS_AF', 
+                                     'gnomAD genomes EUR_AF', 'gnomAD exomes REMAINING_AF', 
+                                     'gnomAD genomes REMAINING_AF', 'MAX_AF', 'MAX_AF_POPS', 'gnomAD_AF', 'gnomAD_AFR_AF',
+                                     'gnomAD_AMR_AF', 'gnomAD_ASJ_AF', 'gnomAD_EAS_AF', 'gnomAD_FIN_AF',
+                                     'gnomAD_NFE_AF', 'gnomAD_MID_AF', 'gnomAD_OTH_AF', 'gnomAD_SAS_AF',
+                                     'gnomAD_EUR_AF']
+    available_columns = [col for col in freq_cols if col in df.columns]
+    return df[available_columns].replace("", 0.0)
+
+def create_clinical_table(df, essential_columns):
+    """Create clinical significance table"""
+    clinical_columns = essential_columns + ['Existing_variation', 'Clinical Significance', 'PUBMED', 'G2P_disease', 'G2P_Category', 'G2P_Allelic_Requirement', 'G2P_consequences', 'G2P_organs']
+    available_columns = [col for col in clinical_columns if col in df.columns]
+    return df[available_columns].fillna('')
+
+def create_remaining_annotations_table(df, core_table, inheritance_table, vep_table, other_predictors_table, gene_table, freq_table, clinical_table, essential_columns):
+    """Create table with all remaining annotations"""
+    # Get all columns not covered in other tables
+    covered_columns = set()
+    
+    core_cols = core_table.columns.tolist()
+    inheritance_cols = inheritance_table.columns.tolist()
+    vep_cols = vep_table.columns.tolist()
+    gene_cols = gene_table.columns.tolist()
+    freq_cols = freq_table.columns.tolist()
+    clinical_cols = clinical_table.columns.tolist()
+    other_predictors_cols = other_predictors_table.columns.tolist()
+
+    covered_columns.update(core_cols + inheritance_cols + vep_cols + gene_cols + freq_cols + clinical_cols + other_predictors_cols + ['chrom', 'pos', 'ref', 'alts', 'merged2', 'FORMAT']) 
+
+    # Keep basic location info and add remaining columns
+    remaining_columns = essential_columns.copy() + ['FORMAT']
+    remaining_columns.extend([col for col in df.columns if col not in covered_columns])
+    
+    available_columns = [col for col in remaining_columns if col in df.columns]
+    df = df[available_columns].fillna('')
+    return df
+
+def concatenate_dfs(dfs):
+    global uniprot_db_dict
+    global gene_dict
+    concatenated_df = None
+    for sheet_name, df in dfs.items(): # merge proband fields to get same dimensions and concatenate df
+        if df.empty:
+            continue
+        #merge the proband fields
+        raw_columns = [] 
+        interpretable_columns = []
+
+        # Check each column's value in the first row against the pattern
+        for col in df.columns:
+            if PROBAND_FIELD_PATTERN.match(str(df.iloc[0][col])):
+                interpretable_columns.append(str(col).split('%')[0])
+                raw_columns.append(str(col))
+
+        ### What this block does is merge all proband fields into two columns, merged2 which contains raw PROBAND fields and merged_proband_columns which is the display output
+        raw_merge = []
+        interpretable_merge = []
+        for idx, row in df.iterrows():
+            merged_proband_fields = {}
+            merged_proband_interpretable = {}
+            for col in interpretable_columns:
+                col_raw = f"{col}%raw"
+                merged_proband_fields[col] = row[col_raw]
+                bold_col = f"<b>{col}</b>"
+                merged_proband_interpretable[bold_col] = row[col]
+            raw_merge.append(str(merged_proband_fields))
+            interpretable_merge.append(str(merged_proband_interpretable).replace("{", "").replace("}", "").replace(",", "").replace("'", ""))
+
+        # Add the merged proband dictionary as a new column
+        df['merged_proband_columns'] = interpretable_merge
+        df['merged2'] = raw_merge # the reason theres two here is because I want a nice display one and one as a dict to use for ast literal eval
+        # drop the original proband columns
+        df = df.drop(columns=raw_columns, errors='ignore')   
+        df = df.drop(columns=interpretable_columns, errors='ignore')
+        # Concatenate the DataFrame
+        if concatenated_df is None:
+            concatenated_df = df
+        else:
+            concatenated_df = pd.concat([concatenated_df, df], ignore_index=True)
+
+    if concatenated_df is None:
+        concatenated_df = pd.DataFrame(columns=['Gene'])
+
+    per_gene_stats = {}
+    genes_covered = concatenated_df['Gene'].unique()
+    no_go_scores = []
+
+    genes_covered = genes_covered.tolist()
+    if "" in genes_covered:
+        genes_covered.remove("")
+
+    for i in genes_covered: # calculate stats
+        # filter the concatenated_df for each gene
+        gene_df = concatenated_df[concatenated_df['Gene'] == i]
+        if gene_df.empty:
+            continue
+        uniprot = gene_dict[i] if i in gene_dict else get_uniprot_from_gene_df(gene_df, i)
+        gene_name = uniprot_db_dict[uniprot]['gene_name'] if uniprot in uniprot_db_dict else '' # This just gets the full name e.g. Proteinase K instead of PRTK
+        gene_length = uniprot_db_dict[uniprot]['length'] if uniprot in uniprot_db_dict else 0
+        if "go_enrichments_df" in globals():
+            f_enrichment, p_enrichment, c_enrichment, uniprot_id_out = get_go_enrichments(uniprot)
+            mean_go_enrichment = (f_enrichment + p_enrichment + c_enrichment) / 3 if (f_enrichment and p_enrichment and c_enrichment) else 0
+        else:
+            f_enrichment, p_enrichment, c_enrichment, mean_go_enrichment = 'N/A', 'N/A', 'N/A', 'N/A'
+        if "uniprot_id_out" in locals() and uniprot_id_out is not None:
+            no_go_scores.append(uniprot_id_out)
+
+        # calculate the relevant statistics for the gene
+        total_n_variants = gene_df.shape[0]
+        columns_to_check = ['chrom', 'pos', 'ref', 'alts']
+        n_recurrent = gene_df.groupby(columns_to_check).size().reset_index(name='count').query('count > 1').shape[0] ## This is the number of recurrent groups, so the number of times it recurs doesnt influence
+        n_hom_probands = calculate_n_probands(gene_df, '1/1')
+        n_het_probands = calculate_n_probands(gene_df, '0/1')
+        n_comp_het_probands = calculate_n_comphets(gene_df)
+        n_x_linked_hemizygotes = calculate_n_x_linked_hemizygotes(gene_df)
+
+        # store the statistics in the per_gene_stats dictionary
+        per_gene_stats[i] = {
+            'uniprot': uniprot,
+            'full_name': gene_name,
+            'gene_length': gene_length,
+            'total_n_variants': total_n_variants,
+            'n_recurrent': n_recurrent,
+            'n_chrX_hemizygotes': n_x_linked_hemizygotes,
+            'n_hom_probands': n_hom_probands,
+            'n_het_probands': n_het_probands,
+            'n_comp_het_probands': n_comp_het_probands,
+            'f_enrichment': f_enrichment,
+            'p_enrichment': p_enrichment,
+            'c_enrichment': c_enrichment,
+            'mean_go_enrichment': mean_go_enrichment,
+        }
+
+    no_go_scores = str(no_go_scores).replace("'", "").replace("[", "").replace("]", "")
+
+    return concatenated_df, per_gene_stats, len(genes_covered), no_go_scores
+
+def generate_per_gene_df(dfs, undiagnosed_ids, output):
+    undiagnosed_dfs = {sheet_name: df for sheet_name, df in dfs.items() if sheet_name in undiagnosed_ids}
+    if len(undiagnosed_dfs) == 0: # Alt processing for when submitted without undiagnosed family ids variable
+        concatenated_undiagnosed_df = pd.DataFrame()
+        undiagnosed_per_gene_df = pd.DataFrame()
+        concatenated_df, per_gene_stats, len_genes_covered, no_go_scores = concatenate_dfs(dfs)
+        print(f"Processed {len_genes_covered} genes with variants in input spreadsheet.")
+        if len(no_go_scores) > 0:
+            print(f"GO enrichment data was not available for the following genes since uniprot IDs were not found in the GO enrichment dataframe: \n{no_go_scores}")
+
+        per_gene_df = pd.DataFrame.from_dict(per_gene_stats, orient='index')
+        per_gene_df.index.name = 'Gene'
+        per_gene_df.reset_index(inplace=True)
+        per_gene_df = per_gene_df.sort_values(by='Gene', ascending=True)
+        per_gene_df.replace(to_replace=r'^\s*$', value=0, regex=True, inplace=True)
+        per_gene_df.fillna(0, inplace=True)
+        per_gene_df.to_excel(output, index=False)
+        print(f"Per-gene statistics saved to {output}")
+
+        return concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df
+
+    else: #Main processing for when undiagnosed family ids variable is provided
+        concatenated_undiagnosed_df, undiagnosed_per_gene_stats, _, _ = concatenate_dfs(undiagnosed_dfs)
+        undiagnosed_per_gene_df = pd.DataFrame.from_dict(undiagnosed_per_gene_stats, orient='index')
+        undiagnosed_per_gene_df.index.name = 'Gene'
+        undiagnosed_per_gene_df.reset_index(inplace=True)
+        undiagnosed_per_gene_df = undiagnosed_per_gene_df.sort_values(by='Gene', ascending=True)
+
+        concatenated_df, per_gene_stats, len_genes_covered, no_go_scores = concatenate_dfs(dfs)
+
+        print(f"Processed {len_genes_covered} genes with variants in input spreadsheet.")
+        if len(no_go_scores) > 0:
+            print(f"GO enrichment data was not available for the following genes since uniprot IDs were not found in the GO enrichment dataframe: \n{no_go_scores}")
+
+        for key, value in undiagnosed_per_gene_stats.items():
+            for stat_key, stat_value in value.items():
+                if stat_key not in ["uniprot", "f_enrichment", "p_enrichment", "c_enrichment", 'gene_length', 'full_name', 'mean_go_enrichment']:  # Skip per-gene stats that are indifferent to diagnosis status
+                    per_gene_stats[key][stat_key + "_undiagnosed"] = stat_value
+
+        per_gene_df = pd.DataFrame.from_dict(per_gene_stats, orient='index')
+        per_gene_df.index.name = 'Gene'
+        per_gene_df.reset_index(inplace=True)
+        per_gene_df = per_gene_df.sort_values(by='Gene', ascending=True)
+
+        # resort columns for ease of interpretation
+        cols = per_gene_df.columns.tolist()
+        undiagnosed_cols = [col for col in cols if col.endswith('_undiagnosed')]
+        regular_cols = [col for col in cols if not col.endswith('_undiagnosed')]
+        reordered_cols = []
+        for col in regular_cols:
+            reordered_cols.append(col)
+            undiag_col = f"{col}_undiagnosed"
+            if undiag_col in undiagnosed_cols:
+                reordered_cols.append(undiag_col)
+        per_gene_df = per_gene_df[reordered_cols]
+        per_gene_df.replace(to_replace=r'^\s*$', value=0, regex=True, inplace=True)
+        per_gene_df.fillna(0, inplace=True)
+        per_gene_df.to_excel(output, index=False)
+        print(f"Per-gene statistics saved to {output}")
+
+        # Add a column for whether a variant is undiagnosed, where a row with the same chrom, pos, ref, alts, and merged_proband_columns can be found in undiagnosed_df
+        merge_columns = ['chrom', 'pos', 'ref', 'alts', 'merged_proband_columns']
+        temp = concatenated_df[merge_columns].merge(
+            concatenated_undiagnosed_df[merge_columns].drop_duplicates(),
+            on=merge_columns,
+            how='left',
+            indicator=True
+        )
+        concatenated_df['undiagnosed_variant'] = temp['_merge'] == 'both'
+
+
+        return concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df
+
+def make_hgvs_id(row):
+    gnomad_id = f"{row['chrom']}-{row['pos']}-{row['ref']}-{row['alts']}"
+    if row["HGVSc"] != "" and pd.notna(row["HGVSc"]): # If theres already an HGVS ID use that if not try and calculate
+        hgvs_c = row["HGVSc"].split(":")[1]
+        if row["HGVSp"] != "" and pd.notna(row["HGVSp"]):
+            protein_change = row["HGVSp"].split(":")[1]
+        else:
+            protein_change = "."
+        row["HGVS coding"] = hgvs_c
+        row["HGVS protein"] = protein_change
+        row["gnomAD_ID"] = gnomad_id
+        return row
+    wt_codon = row["Codons"].split("/")[0] if pd.notna(row["Codons"]) else row["ref"]
+    wt_codon = ''.join(c for c in wt_codon if c.isupper())
+    mut_codon = row["Codons"].split("/")[1] if pd.notna(row["Codons"]) else row["alts"]
+    mut_codon = ''.join(c for c in mut_codon if c.isupper())
+    cds_pos = str(row["CDS_position"]).replace("-", "_").replace(".0", "") if pd.notna(row["CDS_position"]) else "?"
+
+    if wt_codon != "" and mut_codon != "":
+        hgvs_c = f"c.{cds_pos}{wt_codon}>{mut_codon}"
+    if wt_codon == "" and mut_codon != "":
+        hgvs_c = f"c.{cds_pos}ins{mut_codon}"
+    if wt_codon != "" and mut_codon == "":
+        hgvs_c = f"c.{cds_pos}del{wt_codon}"
+            # Safely split 'Amino_acids' and construct 'Protein change'
+    if 'Amino_acids' in row.index and 'Protein_position' in row.index:
+        try:
+            aa_split = row['Amino_acids'].split('/')
+            prot_pos = str(row['Protein_position']).split('.')[0]
+            if len(aa_split) != 2: # Catch synonymous variants:
+                protein_change = "p." + aa_split[0] + prot_pos + "="
+            else:
+                protein_change = "p." + aa_split[0] + prot_pos + aa_split[1]
+        except AttributeError: # This is to catch when theres no protein change info, catches NANs in either field
+            if "?" in str(row['Protein_position']):
+                protein_change = str(row['Protein_position'])
+            else:
+                protein_change = "."
+    row["HGVS coding"] = hgvs_c
+    row["HGVS protein"] = protein_change
+    row["gnomAD_ID"] = gnomad_id
+    return row
+
+def format_spliceai(row):
+    try:
+        if "|" in row["SpliceAI"]:
+            out_str  = ""
+            _, _, DS_AG, DS_AL, DS_DG, DS_DL, rest = row["SpliceAI"].split('|', 6)
+            scores = {'Acceptor Gain': DS_AG, 'Acceptor Loss': DS_AL, 'Donor Gain': DS_DG, 'Donor Loss': DS_DL}
+            for key, value in scores.items():
+                if value != '.' and float(value) > 0.0:
+                    out_str += f"{key}:{value}<br>"
+            if out_str == "":
+                row["SpliceAI"] = "No significant score"
+                return row
+            else:
+                row["SpliceAI"] = out_str
+                return row
+        else:
+            row["SpliceAI"] = "No significant score"
+            return row
+    except KeyError:
+        row["SpliceAI"] = "No score available"
+        return row
+
+def format_proband_fields(row):
+    row = row.replace('None/None', './.', regex=True)
+    format_fields = row['FORMAT'].split(':') if 'FORMAT' in row and pd.notna(row['FORMAT']) else []
+    proband_columns = []
+
+    # Check each column's value in the first row against the pattern
+    for col in row.index:
+        if PROBAND_FIELD_PATTERN.match(str(row[col])):
+            proband_columns.append(col)
+    for col in proband_columns:
+        col_raw = f"{col}%raw"
+        proband_string = ""
+        try:
+            proband_format_dict = {}
+            for format in format_fields:
+                proband_format_dict[format] = row[col].split(':')[format_fields.index(format)] if format_fields.index(format) < len(row[col].split(':')) else '.'
+            #GT, AD, DP, GQ, PL = row[col].split(':', 4)
+        except Exception as e: # In case of malformed entries
+            print(f"Error occurred while processing column {col}: {e}")
+            continue
+        n_alts = len(proband_format_dict.get('AD', '').split(',')) ## below is to handle multi-allelic sites
+        if n_alts < 3:
+            if proband_format_dict.get('GT') == '0/0':
+                proband_string += f"Wildtype<br>"
+            elif proband_format_dict.get('GT') == './.' or proband_format_dict.get('GT') == 'None/None':
+                proband_string += f"No Call<br>"
+            elif proband_format_dict.get('GT') == '0/1':
+                proband_string += f"Heterozygous<br>"
+            elif proband_format_dict.get('GT') == '1/1':
+                proband_string += f"Homozygous<br>"
+            ref_ad, alt_ad = proband_format_dict.get('AD', '').split(',') if proband_format_dict.get('AD', '') != '.' and ',' in proband_format_dict.get('AD', '') else ('.', '.')
+        else:
+            call1, call2 = proband_format_dict.get('GT', '').split('/')
+            if call1 == call2 and call1 != '0' and call1 != '.' and call1 != 'None':
+                proband_string += f"Homozygous<br>"
+            elif call1 == call2 and call1 == '0':
+                proband_string += f"Wildtype<br>"
+            elif call1 == "." and call2 == "." or call1 == "None" and call2 == "None":
+                proband_string += f"No Call<br>"
+            elif call1 != call2 and call1 != '.' and call2 != '.':
+                proband_string += f"Heterozygous<br>"
+            AD_fields = proband_format_dict.get('AD', '').split(',')
+            ref_ad = AD_fields[0]
+            alt_ad = sum(int(AD_fields[i]) for i in range(1, n_alts))
+        proband_string += f"{ref_ad} WT reads, {alt_ad} MUT reads<br>"
+        proband_string += f"Genotype Quality: {proband_format_dict.get('GQ', '.')}<br>"
+        row[col_raw] = row[col]
+        row[col] = proband_string
+    return row
+
+def fix_missing_genes(row):
+    if row['Gene'] == '':
+        if row['SpliceAI'] != '':
+            row['Gene'] = row['SpliceAI'].split('|')[1]
+            return row
+    else:
+        return row
+
+'''This part is for HTML generation'''
+
+COLUMN_TOOLTIPS = {
+    'HGVS coding': 'HGVSc ID. Represents the nucleotide change at the cDNA position in corresponding transcript (See Transcript & Protein Annotations table).',
+    'HGVS protein': 'HGVSp ID. Represents the amino acid change in corresponding transcript (See Transcript & Protein Annotations table).',
+    'INHERITANCE': 'VASE model under which this variant was identified. DOES NOT REPRESENT TRUE GENETIC INHERITANCE!!!',
+    'gnomAD exomes AF': 'Allele frequency in gnomAD v4.1 exomes dataset. 0.0 means the variant is absent in gnomAD exomes.',
+    'gnomAD genomes AF': 'Allele frequency in gnomAD v4.1 genomes dataset. 0.0 means the variant is absent in gnomAD genomes.',
+    'chrom': 'Chromosome.',
+    'pos': 'Position on chromosome.',
+    'id': 'Existing variation IDs.',
+    'ref': 'Reference allele.',
+    'alts': 'Alternate alleles.',
+    'qual': 'Phred-scaled quality score for the assertion of alternative allele. Check Allelic Depth if QUAL < 350.',
+    'filter': 'Boolean flag for whether the variant passes variant calling filters.',
+    'ALLELE': 'Placeholder tooltip text for ALLELE.',
+    'AC': 'Count of alternative alleles observed. Homozygous variants are counted twice!',
+    'AN': 'Total number of alleles observed at the position, counting both reference and alternative alleles.',
+    'FORMAT': 'Placeholder tooltip text for FORMAT.',
+    'Consequence': 'Ensembl Variation calculated variant consequence. See https://www.ensembl.org/info/genome/variation/prediction/predicted_data.html.',
+    'IMPACT': 'Placeholder tooltip text for IMPACT.',
+    'SYMBOL': 'Placeholder tooltip text for SYMBOL.',
+    'Gene': 'Gene symbol. See Transcript & Protein Annotations table for UniProt and transcript info.',
+    'Feature_type': 'Placeholder tooltip text for Feature_type.',
+    'Feature': 'Placeholder tooltip text for Feature.',
+    'BIOTYPE': 'Placeholder tooltip text for BIOTYPE.',
+    'EXON': 'Placeholder tooltip text for EXON.',
+    'INTRON': 'Placeholder tooltip text for INTRON.',   
+    'HGVSc': 'Placeholder tooltip text for HGVSc.',
+    'HGVSp': 'Placeholder tooltip text for HGVSp.',
+    'cDNA_position': 'Placeholder tooltip text for cDNA_position.',
+    'CDS_position': 'Placeholder tooltip text for CDS_position.',
+    'Protein_position': 'Placeholder tooltip text for Protein_position.',
+    'Amino_acids': 'Placeholder tooltip text for Amino_acids.',
+    'Codons': 'Placeholder tooltip text for Codons.',
+    'Existing_variation': 'Placeholder tooltip text for Existing_variation.',
+    'DISTANCE': 'Placeholder tooltip text for DISTANCE.',
+    'STRAND': 'Strand on which the variant is located (for HGVSc IDs).',
+    'FLAGS': 'Placeholder tooltip text for FLAGS.',
+    'VARIANT_CLASS': 'Variant class - SNV, Insertion, Deletion.',
+    'SYMBOL_SOURCE': 'Placeholder tooltip text for SYMBOL_SOURCE.',
+    'HGNC_ID': 'Placeholder tooltip text for HGNC_ID.',
+    'CANONICAL': 'Placeholder tooltip text for CANONICAL.',
+    'MANE': 'Placeholder tooltip text for MANE.',
+    'MANE_SELECT': 'Placeholder tooltip text for MANE_SELECT.',
+    'MANE_PLUS_CLINICAL': 'Placeholder tooltip text for MANE_PLUS_CLINICAL.',
+    'TSL': 'Placeholder tooltip text for TSL.',
+    'APPRIS': 'Placeholder tooltip text for APPRIS.',
+    'CCDS': 'Placeholder tooltip text for CCDS.',
+    'ENSP': 'Placeholder tooltip text for ENSP.',
+    'SWISSPROT': 'Placeholder tooltip text for SWISSPROT.',
+    'TREMBL': 'Placeholder tooltip text for TREMBL.',
+    'UNIPARC': 'Placeholder tooltip text for UNIPARC.',
+    'UNIPROT_ISOFORM': 'Placeholder tooltip text for UNIPROT_ISOFORM.',
+    'GENE_PHENO': 'Placeholder tooltip text for GENE_PHENO.',
+    'SIFT': 'SIFT score and prediction. Included for legacy purposes.',
+    'PolyPhen': 'PolyPhen2-HumDiv score and prediction. Included for legacy purposes.',
+    'DOMAINS': 'Placeholder tooltip text for DOMAINS.',
+    'miRNA': 'Placeholder tooltip text for miRNA.',
+    'HGVS_OFFSET': 'Placeholder tooltip text for HGVS_OFFSET.',
+    'AF': 'Placeholder tooltip text for AF.',
+    'AFR_AF': 'Placeholder tooltip text for AFR_AF.',
+    'AMR_AF': 'Placeholder tooltip text for AMR_AF.',
+    'EAS_AF': 'Placeholder tooltip text for EAS_AF.',
+    'EUR_AF': 'Placeholder tooltip text for EUR_AF.',
+    'SAS_AF': 'Placeholder tooltip text for SAS_AF.',
+    'gnomADe_AF': 'Placeholder tooltip text for gnomADe_AF.',
+    'gnomADe_AFR_AF': 'Placeholder tooltip text for gnomADe_AFR_AF.',
+    'gnomADe_AMR_AF': 'Placeholder tooltip text for gnomADe_AMR_AF.',
+    'gnomADe_ASJ_AF': 'Placeholder tooltip text for gnomADe_ASJ_AF.',
+    'gnomADe_EAS_AF': 'Placeholder tooltip text for gnomADe_EAS_AF.',
+    'gnomADe_FIN_AF': 'Placeholder tooltip text for gnomADe_FIN_AF.',
+    'gnomADe_MID_AF': 'Placeholder tooltip text for gnomADe_MID_AF.',
+    'gnomADe_NFE_AF': 'Placeholder tooltip text for gnomADe_NFE_AF.',
+    'gnomADe_REMAINING_AF': 'Placeholder tooltip text for gnomADe_REMAINING_AF.',
+    'gnomADe_SAS_AF': 'Placeholder tooltip text for gnomADe_SAS_AF.',
+    'gnomADg_AF': 'Placeholder tooltip text for gnomADg_AF.',
+    'gnomADg_AFR_AF': 'Placeholder tooltip text for gnomADg_AFR_AF.',
+    'gnomADg_AMI_AF': 'Placeholder tooltip text for gnomADg_AMI_AF.',
+    'gnomADg_AMR_AF': 'Placeholder tooltip text for gnomADg_AMR_AF.',
+    'gnomADg_ASJ_AF': 'Placeholder tooltip text for gnomADg_ASJ_AF.',
+    'gnomADg_EAS_AF': 'Placeholder tooltip text for gnomADg_EAS_AF.',
+    'gnomADg_FIN_AF': 'Placeholder tooltip text for gnomADg_FIN_AF.',
+    'gnomADg_MID_AF': 'Placeholder tooltip text for gnomADg_MID_AF.',
+    'gnomADg_NFE_AF': 'Placeholder tooltip text for gnomADg_NFE_AF.',
+    'gnomADg_REMAINING_AF': 'Placeholder tooltip text for gnomADg_REMAINING_AF.',
+    'gnomADg_SAS_AF': 'Placeholder tooltip text for gnomADg_SAS_AF.',
+    'MAX_AF': 'Placeholder tooltip text for MAX_AF.',
+    'MAX_AF_POPS': 'Placeholder tooltip text for MAX_AF_POPS.',
+    'CLIN_SIG': 'Placeholder tooltip text for CLIN_SIG.',
+    'SOMATIC': 'Placeholder tooltip text for SOMATIC.',
+    'PHENO': 'Placeholder tooltip text for PHENO.',
+    'PUBMED': 'Placeholder tooltip text for PUBMED.',
+    'MOTIF_NAME': 'Placeholder tooltip text for MOTIF_NAME.',
+    'MOTIF_POS': 'Placeholder tooltip text for MOTIF_POS.',
+    'HIGH_INF_POS': 'Placeholder tooltip text for HIGH_INF_POS.',
+    'MOTIF_SCORE_CHANGE': 'Placeholder tooltip text for MOTIF_SCORE_CHANGE.',
+    'TRANSCRIPTION_FACTORS': 'Placeholder tooltip text for TRANSCRIPTION_FACTORS.',
+    'SpliceAI_pred_DP_AG': 'Placeholder tooltip text for SpliceAI_pred_DP_AG.',
+    'SpliceAI_pred_DP_AL': 'Placeholder tooltip text for SpliceAI_pred_DP_AL.',
+    'SpliceAI_pred_DP_DG': 'Placeholder tooltip text for SpliceAI_pred_DP_DG.',
+    'SpliceAI_pred_DP_DL': 'Placeholder tooltip text for SpliceAI_pred_DP_DL.',
+    'SpliceAI_pred_DS_AG': 'SpliceAI Delta Score for Acceptor Gain. Ranges from 0 to 1, with higher scores being more likely to affect splicing.',
+    'SpliceAI_pred_DS_AL': 'SpliceAI Delta Score for Acceptor Loss. Ranges from 0 to 1, with higher scores being more likely to affect splicing.',
+    'SpliceAI_pred_DS_DG': 'SpliceAI Delta Score for Donor Gain. Ranges from 0 to 1, with higher scores being more likely to affect splicing.',
+    'SpliceAI_pred_DS_DL': 'SpliceAI Delta Score for Donor Loss. Ranges from 0 to 1, with higher scores being more likely to affect splicing.',
+    'SpliceAI_pred_SYMBOL': 'Placeholder tooltip text for SpliceAI_pred_SYMBOL.',
+    '5UTR_annotation': 'Placeholder tooltip text for 5UTR_annotation.',
+    '5UTR_consequence': 'Placeholder tooltip text for 5UTR_consequence.',
+    'Existing_InFrame_oORFs': 'Placeholder tooltip text for Existing_InFrame_oORFs.',
+    'Existing_OutOfFrame_oORFs': 'Placeholder tooltip text for Existing_OutOfFrame_oORFs.',
+    'Existing_uORFs': 'Placeholder tooltip text for Existing_uORFs.',
+    'CADD_PHRED': 'Phred-scaled CADD score. Ranges from 0 to 30, with higher scores indicating more deleterious variants. Scores above 25.3 have evidence of pathogenicity.',
+    'CADD_RAW': 'Placeholder tooltip text for CADD_RAW.',
+    'popEVE_converted_rankscore': 'Placeholder tooltip text for popEVE_converted_rankscore.',
+    'popEVE_pred': 'Placeholder tooltip text for popEVE_pred.',
+    'popEVE_score': 'Placeholder tooltip text for popEVE_score.',
+    'AlphaMissense_pred': 'Placeholder tooltip text for AlphaMissense_pred.',
+    'AlphaMissense_rankscore': 'Placeholder tooltip text for AlphaMissense_rankscore.',
+    'AlphaMissense_score': 'AlphaMissense score. Ranges from 0 to 1, with 0 meaning benign and 1 meaning pathogenic. Scores above 0.791 have evidence of pathogenicity.',
+    'ESM1b_converted_rankscore': 'Placeholder tooltip text for ESM1b_converted_rankscore.',
+    'ESM1b_pred': 'Placeholder tooltip text for ESM1b_pred.',
+    'ESM1b_score': 'ESM1b score. Ranges from around -20 to 5, with more negative scores being more deleterious, 0 being benign, and positive scores being beneficial. Scores under -10.7 have evidence of pathogenicity.',
+    'VARITY_R_rankscore': 'Placeholder tooltip text for VARITY_R_rankscore.',
+    'VARITY_R_score': 'VARITY_R score. Ranges from 0 to 1, with 0 meaning benign and 1 meaning pathogenic. Scores above 0.675 have evidence for pathogenicity.',
+    'Clinical Significance': 'Placeholder tooltip text for Clinical Significance.',
+    'Gencode Transcript ID': 'Placeholder tooltip text for Gencode Transcript ID.',
+    'Gencode Gene ID': 'Placeholder tooltip text for Gencode Gene ID.',
+    'UniProt': 'Placeholder tooltip text for UniProt.',
+    'Protein Position': 'Placeholder tooltip text for Protein Position.',
+    'MANE ID': 'Placeholder tooltip text for MANE ID.',
+}
+
+
+def get_column_tooltip(column_name):
+    return COLUMN_TOOLTIPS.get(column_name, f'Placeholder tooltip text for {column_name}.')
+
+def dataframe_to_html_table(df):
+    """Convert DataFrame to HTML table format for template insertion"""
+    if df.empty:
+        return "<tr><td colspan='100%'>No data available</td></tr>"
+    
+    # Create header row    
+    header_cells = []
+    for i, col in enumerate(df.columns):
+        column_name = str(col)
+        tooltip_text = html.escape(get_column_tooltip(column_name))
+        escaped_column_name = html.escape(column_name)
+        header_cells.append(
+            '<th>'
+            '<div class="header-cell">'
+            f'<span class="header-label">{escaped_column_name}</span>'
+            '<span class="header-actions">'
+            '<span class="header-tooltip-wrap">'
+            f'<button type="button" class="header-tooltip" aria-label="Tooltip for {escaped_column_name}">?</button>'
+            f'<span class="header-tooltip-panel" role="tooltip">{tooltip_text}</span>'
+            '</span>'
+            f'<button type="button" class="filter-btn" onclick="toggleFilter(this, {i})" aria-label="Open filters for {escaped_column_name}">▾</button>'
+            '</span>'
+            '</div>'
+            '</th>\n'
+        )
+
+    header = '<tr>' + ''.join(header_cells) + '</tr>'
+    
+    # Create data rows
+    rows = []
+    for _, row in df.iterrows():
+        gnomad_id = ''
+        if 'gnomAD_ID' in row.index and not pd.isna(row['gnomAD_ID']):
+            gnomad_id = str(row['gnomAD_ID']).strip()
+
+        row_cells = []
+        for column_name, value in zip(df.columns, row):
+            if pd.isna(value):
+                cell_value = ''
+            else:
+                cell_value = str(value)
+
+            if column_name == 'Gene' and cell_value:
+                gene_query = quote_plus(cell_value)
+                row_cells.append(
+                    f'<td><a href="https://www.omim.org/search?index=entry&limit=10&sort=score+desc%2C+prefix_sort+desc&search={gene_query}" target="_blank" rel="noopener noreferrer">{html.escape(cell_value)}</a></td>'
+                )
+            elif column_name in {'gnomADe_AF', 'gnomAD exomes AF', 'gnomAD_exomes_AF', 'gnomAD_ID'} and cell_value and gnomad_id:
+                gnomad_query = quote(gnomad_id, safe='')
+                row_cells.append(
+                    f'<td><a href="https://gnomad.broadinstitute.org/variant/{gnomad_query}?dataset=gnomad_r4" target="_blank" rel="noopener noreferrer">{html.escape(cell_value)}</a></td>'
+                )
+            elif column_name == "UniProt" and cell_value:
+                uniprot_query = quote_plus(cell_value)
+                row_cells.append(
+                    f'<td><a href="https://www.uniprot.org/uniprotkb/{uniprot_query}" target="_blank" rel="noopener noreferrer">{html.escape(cell_value)}</a></td>'
+                )
+            else:
+                row_cells.append(f'<td>{cell_value}</td>')
+
+        row_html = '<tr>' + ''.join(row_cells) + '</tr>'
+        rows.append(row_html)
+
+    return '<thead>' + header + '</thead><tbody>\n' + "\n".join(rows) + '</tbody>'
+
+def generate_per_view_header(sheet_name, variant_count, pass_count, fail_count, per_gene_df_line, per_gene_undiag_df_line):
+    
+    family_id = is_valid_integer(sheet_name)
+    if family_id:
+        insert = "family ID"
+    else:
+        insert = "gene"
+    if per_gene_df_line is not None:
+        n_recurrent = per_gene_df_line['n_recurrent'].iloc[0]
+        if per_gene_undiag_df_line is not None:
+            n_recurrent_undiagnosed = per_gene_undiag_df_line['n_recurrent'].iloc[0] if not per_gene_undiag_df_line.empty else 0
+        else:
+            n_recurrent_undiagnosed = "No data"
+        if per_gene_df_line['f_enrichment'].iloc[0] != "N/A": # only need to do one since if one is N/A they all are
+            mean_go_enrichments = per_gene_df_line['f_enrichment'].iloc[0] + per_gene_df_line['p_enrichment'].iloc[0] + per_gene_df_line['c_enrichment'].iloc[0]
+            mean_go_enrichments = round(mean_go_enrichments / 3, 2) if mean_go_enrichments else 0
+        else:
+            mean_go_enrichments = "No data"
+
+        header = f"""<div id={sheet_name} class="content-wrapper">
+        <!-- Statistics Section -->
+        <section class="stats-grid">
+        <div class="grid-item merged-header">
+        Variant Statistics for {insert} {sheet_name}
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{variant_count}</span>
+        <span class="stat-label">Total Variants</span>
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{pass_count}</span>
+        <span class="stat-label">PASS Variants</span>
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{fail_count}</span>
+        <span class="stat-label">FAIL Variants</span>
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{n_recurrent}</span>
+        <span class="stat-label">Recurrent Variants</span>
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{n_recurrent_undiagnosed}</span>
+        <span class="stat-label">Recurrent Undiagnosed Variants</span>
+        </div>
+        <div class="grid-item">
+        <span class="stat-number">{mean_go_enrichments}</span>
+        <span class="stat-label">Mean GO Enrichment Score</span>
+        </div>
+    </section>"""
+    else:
+        header = f"""<div id={sheet_name} class="content-wrapper">
+                <!-- Statistics Section -->
+                <section class="stats">
+                    <div class="stat-item">
+                        <h2 style="font-size: 1.5em; color: white;">Variant Statistics for {insert} {sheet_name}</h2>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-number">{variant_count}</span>
+                        <span class="stat-label">Total Variants</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-number">{pass_count}</span>
+                        <span class="stat-label">PASS Variants</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-number">{fail_count}</span>
+                        <span class="stat-label">FAIL Variants</span>
+                    </div>
+                </section>"""
+    return header 
+
+def generate_variant_report_html(variant_count, pass_count, fail_count, core_table,
+                                inheritance_table, vep_table, other_predictors_table,
+                                gene_table, freq_table, clinical_table, remaining_table, sheet_name, per_gene_df_line=None, per_gene_undiag_df_line=None):
+    
+    # Convert DataFrames to HTML tables
+    core_table_html = dataframe_to_html_table(core_table)
+    inheritance_table_html = dataframe_to_html_table(inheritance_table)
+    vep_table_html = dataframe_to_html_table(vep_table)
+    other_predictors_table_html = dataframe_to_html_table(other_predictors_table)
+    gene_table_html = dataframe_to_html_table(gene_table)
+    freq_table_html = dataframe_to_html_table(freq_table)
+    clinical_table_html = dataframe_to_html_table(clinical_table)
+    remaining_table_html = dataframe_to_html_table(remaining_table)
+
+    header = generate_per_view_header(sheet_name, variant_count, pass_count, fail_count, per_gene_df_line, per_gene_undiag_df_line)
+
+    # Generate the HTML report
+    html_report = header + f"""
+            <!-- Main Content -->
+            <div class="content">
+                <!-- Core Information Table -->
+                <section class="table-section" id="{sheet_name}-core_section">
+                    <div class="table-header core">
+                        Core Variant Information
+                    </div>
+                    <div class="table-description">
+                        Essential information for variant evaluation including location, gene mapping, impact assessment, allele frequency, and quality metrics.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-core_table">
+                            {core_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Inheritance and Genotype Table -->
+                <section class="table-section" id="{sheet_name}-inheritance_section">
+                    <div class="table-header inheritance">
+                        Inheritance & Genotype Analysis
+                    </div>
+                    <div class="table-description">
+                        Inheritance patterns, allele counts, trio genotypes, and quality scores for family-based analysis.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-inheritance_table">
+                            {inheritance_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- VEP Scores Table -->
+                <section class="table-section" id="{sheet_name}-vep_section">
+                    <div class="table-header vep">
+                        VEP Prediction Scores
+                    </div>
+                    <div class="table-description">
+                        Comprehensive pathogenicity predictions from multiple algorithms including SIFT, PolyPhen, CADD, and conservation scores.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-vep_table">
+                            {vep_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Other Predictors Table -->
+                <section class="table-section" id="{sheet_name}-other_predictors_section">
+                    <div class="table-header other-predictors">
+                        Other Predictors
+                    </div>
+                    <div class="table-description">
+                        Scores from other in silico predictors like pLI and SpliceAI.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-other_predictors_table">
+                            {other_predictors_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Gene and Protein Information -->
+                <section class="table-section" id="{sheet_name}-gene_section">
+                    <div class="table-header gene">
+                        Transcript & Protein Annotations
+                    </div>
+                    <div class="table-description">
+                        Detailed gene and protein information including transcript IDs, exon positions, and functional annotations.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-gene_table">
+                            {gene_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Detailed Allele Frequencies -->
+                <section class="table-section" id="{sheet_name}-freq_section">
+                    <div class="table-header freq">
+                        Population Allele Frequencies
+                    </div>
+                    <div class="table-description">
+                        Comprehensive allele frequency data across different populations and databases (gnomAD, 1000 Genomes).
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-freq_table">
+                            {freq_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Clinical Table -->
+                <section class="table-section" id="{sheet_name}-clinical_section">
+                    <div class="table-header clinical">
+                        Clinical Information
+                    </div>
+                    <div class="table-description">
+                        Comprehensive clinical significance data including G2P annotations and disease associations.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-clinical_table">
+                            {clinical_table_html}
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Remaining Annotations -->
+                <section class="table-section" id="{sheet_name}-remaining_section">
+                    <div class="table-header remaining">
+                        Additional Annotations
+                    </div>
+                    <div class="table-description">
+                        Supplementary annotations and metadata not covered in the primary analysis sections.
+                    </div>
+                    <div class="table-container">
+                        <table id="{sheet_name}-remaining_table">
+                            {remaining_table_html}
+                        </table>
+                    </div>
+                </section>
+            </div>
+        </div>
+    """
+    
+    return html_report
+
+def generate_html_table_section(df, sheet_name):
+    """Generate HTML report with all tables"""
+    if df is None or df.empty:
+        return f"<div id={sheet_name} class='content-wrapper active'><p>No variants identified in family {sheet_name}</p></div>"
+
+    essential_columns = ['HGVS coding', 'HGVS protein', 'Gene']
+
+
+    # Create all tables
+    core_table = create_core_info_table(df, essential_columns)
+    inheritance_table = create_inheritance_table(df, essential_columns)
+    vep_table = create_vep_scores_table(df, essential_columns)
+    other_predictors_table = create_other_predictors_table(df, essential_columns)
+    gene_table = create_gene_protein_table(df, essential_columns)
+    freq_table = create_allele_freq_table(df, essential_columns)
+    clinical_table = create_clinical_table(df, essential_columns)
+    remaining_table = create_remaining_annotations_table(df, core_table, inheritance_table, vep_table, other_predictors_table, gene_table, freq_table, clinical_table, essential_columns)
+
+    variant_count = str(len(df))
+    pass_count = str(len(df[df['filter'] == 'PASS']))
+    fail_count = str(len(df[df['filter'] != 'PASS']))
+
+
+    # Convert to HTML
+    table_section = generate_variant_report_html(variant_count, pass_count, fail_count, core_table, inheritance_table, vep_table, other_predictors_table, 
+                                            gene_table, freq_table, clinical_table, remaining_table, sheet_name)
+    
+    return table_section
+
+def generate_html_report(table_section, output_file, per_gene_output, proband_tabs):
+    # Read template and replace placeholders
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    template_path = Path(script_dir) / "template_multisample.html"
+    if not template_path.exists():
+        print(f"Template file {template_path} not found!")
+        return
+    
+    with open(template_path, 'r') as f:
+        template = f.read()
+
+    default_proband = proband_tabs[0] if proband_tabs else ""
+    
+    # Replace placeholders
+    html_content = template.replace("{{TABLE_SECTION}}", table_section)
+    html_content = html_content.replace("{{PROBAND_TABS}}", str(proband_tabs))
+    html_content = html_content.replace("{{DEFAULT_PROBAND}}", json.dumps(default_proband))
+    html_content = html_content.replace("{{PER_GENE_FPATH}}", per_gene_output)
+
+    # Write output
+    with open(output_file, 'w') as f:
+        f.write(html_content)
+    
+    print(f"HTML report generated and saved to {output_file}")
+
+def generate_per_gene_html_table_section(df, per_gene_df_line, undiagnosed_per_gene_df_line, gene):
+
+
+    essential_columns = ['HGVS coding', 'HGVS protein', 'Gene', 'undiagnosed_variant']
+
+    # Create all tables
+    core_table = create_core_info_table(df, essential_columns)
+    inheritance_table = create_inheritance_table(df, essential_columns)
+    vep_table = create_vep_scores_table(df, essential_columns)
+    other_predictors_table = create_other_predictors_table(df, essential_columns)
+    gene_table = create_gene_protein_table(df, essential_columns)
+    freq_table = create_allele_freq_table(df, essential_columns)
+    clinical_table = create_clinical_table(df, essential_columns)
+    remaining_table = create_remaining_annotations_table(df, core_table, inheritance_table, vep_table, other_predictors_table, gene_table, freq_table, clinical_table, essential_columns)
+   
+    variant_count = str(len(df))
+    pass_count = str(len(df[df['filter'] == 'PASS']))
+    fail_count = str(len(df[df['filter'] != 'PASS']))
+
+        # Convert to HTML
+    table_section = generate_variant_report_html(variant_count, pass_count, fail_count, core_table, inheritance_table, vep_table, other_predictors_table, 
+                                            gene_table, freq_table, clinical_table, remaining_table, gene, per_gene_df_line, undiagnosed_per_gene_df_line)
+    
+
+    return table_section
+
+def generate_per_gene_html(table_section, output, per_family_output, gene_tabs):
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    template_path = Path(script_dir) / "per_gene_view_template.html"
+    if not template_path.exists():
+        print(f"Template file {template_path} not found!")
+        return
+    
+    with open(template_path, 'r') as f:
+        template = f.read()
+
+    gene_tabs = sorted(gene_tabs)  # Sort gene tabs alphabetically
+    default_gene = f'"{gene_tabs[0]}"' if gene_tabs else '""'
+
+    html_content = template.replace("{{TABLE_SECTION}}", table_section)
+    html_content = html_content.replace("{{GENE_LIST}}", str(gene_tabs))
+    html_content = html_content.replace("{{DEFAULT_GENE}}", default_gene) # make it a string to prevent object HTMLDivElement class
+    html_content = html_content.replace("{{PER_FAMILY_FPATH}}", per_family_output)
+    with open(output, 'w') as f:
+        f.write(html_content)
+
+    print(f"Per-gene HTML report generated and saved to {output}")
+
+def process_df(df):
+
+    ### THIS TOP PART IS FOR FORMATTING THE DATA ENTRIES
+    # Strip version suffix from 'SWISSPROT'
+    if 'SWISSPROT' in df.columns:
+        try:
+            df['SWISSPROT'] = df['SWISSPROT'].str.split('.').str[0]
+        except Exception:
+            pass  # Skip if .str.split fails (e.g., non-string column)
+
+    # Format 'qual' to 2 decimal places
+    if 'qual' in df.columns:
+        try:
+            df['qual'] = df['qual'].astype(float).round(2).map(lambda x: f"{x:.2f}")
+        except (Exception):
+            pass  # Skip if conversion or formatting fails
+
+    # Apply 'which_strand' function to 'STRAND'
+    if 'STRAND' in df.columns:
+        try:
+            df['STRAND'] = df['STRAND'].apply(which_strand)
+        except Exception:
+            pass  # Catch-all in case which_strand raises anything
+
+    for idx in df.index:
+        df.loc[idx] = fix_missing_genes(df.loc[idx])
+    df = df.apply(format_spliceai, axis=1)
+    df = df.apply(format_proband_fields, axis=1)
+    df = df.apply(make_hgvs_id, axis=1)
+
+    df = df[(df['Gene'] != '') & (df['Gene'].notnull()) & (df['Gene'] != pd.NA)]  # Drop rows where gene is missing, most of these will be noncanonical isoforms
+    df['Consequence'] = df['Consequence'].str.replace('&', '<br>') # These fields are quite long if theres multiple CSQ annotations
+
+
+    ### THIS PART IS FOR RENAMING COLUMNS
+    rename_dict = {"CLIN_SIG": "Clinical Significance", "Gene": "Gencode Gene ID", "SYMBOL": "Gene", "SWISSPROT": "UniProt", "Protein_Position": "Protein Position", "Feature": "Gencode Transcript ID", "MANE_SELECT": "MANE ID"}
+    for key, value in rename_dict.items():
+        if key in df.columns:
+            df.rename(columns={key: value}, inplace=True)
+    for col in df.columns:
+        if col.startswith('gnomADg_'):
+            new_col = col.replace('gnomADg_', 'gnomAD genomes ')
+            df.rename(columns={col: new_col}, inplace=True)
+        elif col.startswith('gnomADe_'):
+            new_col = col.replace('gnomADe_', 'gnomAD exomes ')
+            df.rename(columns={col: new_col}, inplace=True)
+    df.replace(to_replace=[None, '', ' '], value=np.nan, inplace=True)
+    df.replace(to_replace=[np.nan], value='', inplace=True)
+
+    # THIS BOTTOM PART IS COLUMN BLACKLISTING
+    column_blacklist = ['AF', 'id', 'Protein_position', 'Amino_acids', 'gnomADg', 'gnomADg_AF_ami', 'gnomADg_AF_oth', 'gnomADg_AF_afr', 'gnomADg_AF_sas', 'gnomADg_AF_raw', 'gnomADg_AF_asj', 'gnomADg_AF_fin', 'gnomADg_AF_amr', 'gnomADg_AF_nfe', 'gnomADg_AF_eas', 'ALLELE_NUM']
+    column_blacklist += ['AFR_AF', 'AMR_AF', 'ASJ_AF', 'EAS_AF', 'FIN_AF', 'NFE_AF', 'OTH_AF', 'SAS_AF', 'MAX_AF', 'EUR_AF', 'EVE_CLASS']
+    column_blacklist += ['SOMATIC', 'PHENO', 'MANE', "SYMBOL_SOURCE", "GENE_PHENO", "IMPACT", "ALLELE"]
+    long_cols_blacklist = ['GeneRIFs', 'GO', 'REACTOME', 'Summary', 'GO_BP', 'GO_CC', 'GO_MF', 'MIM_MORBID', 'AlphaMissense_pred', 'VARITY_R_pred', 'ESM1b_pred', 'DOMAINS']
+    column_blacklist += long_cols_blacklist
+    column_blacklist += ['SpliceAI_pred_SYMBOL']
+    df = df[[col for col in df.columns if col not in column_blacklist]]
+
+    return df
+
+def main():
+    ''' Parsing arguments and declaring global variables '''
+    parser = argparse.ArgumentParser(description="Process VCF files and generate HTML reports.")
+    parser.add_argument("--input", required=True, help="Path to the input VASE report Excel file")
+    parser.add_argument("--output", required=True, help="Name of the output HTML file")
+    parser.add_argument("--panel", required=False, action='store_true', default=None, help="Flag to ")
+    parser.add_argument("--panel_path", required=False, default=None, help="Path to the gene panel list (optional)")
+    parser.add_argument("--undiagnosed", required=False, help="Path to the undiagnosed family IDs list, same as the family IDs from the associated PED file (optional)")
+    parser.add_argument("--go_scores", required=False, help="Path to GO enrichment scores TSV file (optional; see gitlab README)")
+    parser.add_argument("--ped", required=True, help="Path to corresponding PED file for input VASE report")
+    args = parser.parse_args()
+
+    global ped_file_df, probands_list, male_probands_list
+    ped_file_df = pd.read_csv(args.ped, sep='\t', header=None, names=['family_id', 'individual_id', 'father_id', 'mother_id', 'sex', 'affected'])
+    probands_list = ped_file_df[ped_file_df['affected'] == 2]['individual_id'].tolist()
+    male_probands_list = ped_file_df[(ped_file_df['affected'] == 2) & (ped_file_df['sex'] == 1)]['individual_id'].tolist()
+
+    if args.go_scores:
+        global go_enrichments_df
+        go_enrichments_df = pd.read_csv(args.go_scores, sep='\t')
+
+    input_file = args.input
+    output_name = args.output
+    if output_name.endswith('.html') or output_name.endswith('.xlsx'):
+        output_name = output_name[:-5]
+    output_file = output_name + '_report.html'
+    per_gene_sheets = output_name + '_per_gene.xlsx'
+    per_gene_html = output_name + '_per_gene.html'
+    panel = args.panel
+    panel_file = args.panel_path
+    if args.undiagnosed:
+        with open(args.undiagnosed, 'r') as f:
+            undiagnosed_ids = [line.strip() for line in f if line.strip()]
+    else:
+        undiagnosed_ids = []
+
+    ''' Gene panel processing '''
+    if args.panel and args.panel_path:
+        parser.error("Cannot use both --panel and --panel_path. Use --panel to filter by default gene panel or provide a custom panel with --panel_path.")
+
+    # read panel file into list where each line is a gene
+    if panel_file:
+        with open(panel_file, 'r') as f:
+            gene_panel = [line.strip() for line in f if line.strip()]
+    elif panel:
+        gene_panel = [
+        'AIMP2', 'ANKLE2', 'ANKRD11', 'AP2S1', 'ARCN1', 'ASPM', 'ASXL3', 'ATR', 'ATRIP', 'ATRX', 
+        'BLM', 'BUB1', 'CASC5', 'CASK', 'CDC45', 'CDC6', 'CDK5RAP2', 'CDKL5', 'CDKN1C', 'CDT1', 'CDK4',
+        'CENPE', 'CENPF', 'CENPH', 'CENPJ', 'CEP135', 'CEP152', 'CEP192', 'CEP63', 'CIT', 'CREBBP', 'COG4', 'CRNKL1', 'CTNNB1', 'DBF4', 'DCHS1',
+        'DDX11', 'DNA2', 'DNMT3A', 'DONSON', 'DPP6', 'DYRK1A', 'EED', 'EP300', 'ERCC5', 'ERCC6L',
+        'ERCC6', 'ERCC8', 'ESCO2', 'EZH2', 'FANCD2', 'FOXG1', 'GMNN', 'IGF1', 'IGF1R', 'HMGA2', 'HUWE1', 'INCENP',
+        'KAT6B', 'KIF11', 'KMT2A', 'KMT2D', 'KNTC1', 'KNL1', 'LARP7', 'LIG4', 'LMNB1', 'LMNB2', 'MCM4', 'MCM5', 'MCM3', 'MCM7', 'MCPH1', 
+        'MED12', 'METTL5', 'MRE11A', 'MYCN', 'NARS', 'NBN', 'NCAPD2', 'NCAPD3', 'NCAPH', 'NDE1', 'NCAPG2', 'NDC80', 'NDE1', 'NIPBL', 'NSD1',
+        'NSUN2', 'ORC1', 'ORC4', 'ORC6', 'PAK3', 'PCNT', 'PHC1', 'PHGDH', 'PIK3R1', 'PAPSS2',
+        'PLK4', 'PNKP', 'POC1A', 'POLA1', 'POLE', 'PRIM1', 'PRPS1', 'RAD50', 'RAD51', 'RBBP8', 'RAC1',
+        'RBM10', 'RECQL4', 'RNU4ATAC', 'RTTN', 'SETD2', 'SMARCA4', 'SMARCAL1', 'SRCAP', 'STIL', 'SMC5', 'SMPD4', 'SOX5', 
+        'TELO2', 'TMEM137', 'TCF4', 'TONSL', 'TOP3A', 'TRAIP', 'TRIO', 'TSEN54', 'TUBG1', 'TUBGCP6', 'VPS13B', 'WDR4', 
+        'WDR62', 'WHSC1', 'XRCC1', 'XRCC4', 'ZNF335', 'TEDC1', 'KMD6A', 'PTPN11'
+    ]
+        
+
+
+
+    ''' Main data processing and HTML generation '''
+    # Process the data
+    dfs = load_and_process_vase_report(input_file)
+    cumulative_table_section = ""
+    proband_tabs = []
+
+    # Filter DataFrames based on gene panel if provided
+    if panel or panel_file:
+        for sheet_name, df in dfs.items():
+            filtered_df = df[df['SYMBOL'].isin(gene_panel)]
+            dfs[sheet_name] = filtered_df
+
+    # Merge duplicate rows (i.e. those picked up by multiple analyses)
+    for sheet_name, df in dfs.items():
+        dfs[sheet_name] = df.groupby(['chrom', 'pos', 'ref', 'alts'], as_index=False).agg(
+            lambda x: ','.join(sorted(set(x.dropna()))) if x.name == 'INHERITANCE' else (x.iloc[0] if x.notnull().any() else None)
+        )
+
+    # Generate per-family HTML table section for each sheet and concatenate HTMLs
+    for sheet_name, df in dfs.items():
+        dfs[sheet_name] = process_df(df)
+        table_section = generate_html_table_section(dfs[sheet_name], sheet_name)
+        cumulative_table_section += table_section
+        proband_tabs.append(sheet_name)
+
+    print("Generating HTML report...")
+    generate_html_report(cumulative_table_section, output_file, per_gene_html, proband_tabs)
+
+    # Per-gene view data processing
+    print("Generating per-gene statistics spreadsheet...")
+    concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df = generate_per_gene_df(dfs, undiagnosed_ids, per_gene_sheets)
+
+    # Per-gene view HTML generation
+    print("Generating per-gene HTML report...")
+    cumulative_per_gene_table_section = ""
+    gene_tabs = []
+    if not concatenated_df.empty and 'Gene' in concatenated_df.columns:
+        for gene in concatenated_df['Gene'].dropna().unique():
+            if gene == '':
+                continue
+            gene_df = concatenated_df[concatenated_df['Gene'] == gene]
+            per_gene_df_line = per_gene_df[per_gene_df['Gene'] == gene]
+            if args.undiagnosed:
+                undiagnosed_per_gene_df_line = undiagnosed_per_gene_df[undiagnosed_per_gene_df['Gene'] == gene]
+            else:
+                undiagnosed_per_gene_df_line = None
+            table_section = generate_per_gene_html_table_section(
+                gene_df, per_gene_df_line, undiagnosed_per_gene_df_line, gene
+            )
+            cumulative_per_gene_table_section += table_section
+            gene_tabs.append(gene)
+
+    generate_per_gene_html(cumulative_per_gene_table_section, per_gene_html, output_file, gene_tabs)
+
+if __name__ == "__main__":
+    main()
+
+
+# AESTHETIC IMPROVEMENTS
+# - make the tables fit the screen (want no scroll bars if possible)
+# - make select proband look better
+# - figure out filtering dropdown overflow y issue (overflow visible & above next table)
+# - select proband dropdown should get hidden with collapsing sidebar
+    # n variants / gene length is useful (TTN has most variants) - Tajima's D seems to be used
+    # look into BeviMed
+    # become better versed with the literature overall
+    # andrew would love association tests in the per-variant view
