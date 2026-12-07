@@ -28,7 +28,7 @@ This requires the conda command and installs a conda environment in the default 
 ### General usage
 
 	python process_multisample_sheet.py --input VASE_REPORT --ped PED --output OUTPUT.html 
-		[--panel_path PANEL] [--go_scores GO_TSV] [--undiagnosed UNDIAGNOSED_IDS]
+		[--panel_path PANEL] [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV] [--undiagnosed UNDIAGNOSED_IDS]
 
 ### Required Arguments
 
@@ -43,8 +43,11 @@ This requires the conda command and installs a conda environment in the default 
 		--panel_path PANEL		Path to TXT file of genes to include in output files. 
 						One gene symbol (eg RNH2B or RNASEH2B) per line.
 
-		--go_scores GO_TSV		Path to Gene Ontology similarity scores TSV. This is 
-						outputted by make_go_enrichments.py (See below).
+		--go_scores GO_TSV		Path to an existing Gene Ontology similarity scores TSV.
+
+		--make_go_enrichments INPUT_TSV	Generate Gene Ontology similarity scores from a TSV
+						of causative genes and proband counts. Uses the bundled GOA
+						and GO data; cannot be combined with --go_scores.
 
 		--undiagnosed UNDIAGNOSED_IDS	Path to TXT file of family IDs with undiagnosed 
 						probands. This enables highlighting in reports 
@@ -71,9 +74,15 @@ $$\large W_{GO\_term} = \frac{Scaled\ Count(GO\_term)}{Background\ Freq(GO\_term
 
 
 ### Usage
-To generate the GO similarity TSV, run the following command
+To generate GO scores and use them while creating the report, pass the causative-gene/proband-count TSV to `--make_go_enrichments`:
 
-	python make_go_enrichments.py --input INPUT_TSV --output OUTPUT_TSV --go go.json --goa goa_human.gaf.gz
+	python process_multisample_sheet.py --input VASE_REPORT --ped PED --output OUTPUT.html --make_go_enrichments INPUT_TSV
+
+The generated score file is temporary and is loaded directly into the report process. The bundled GOA and GO data are used by default.
+
+To generate a standalone GO similarity TSV instead, run:
+
+	python make_go_enrichments.py --input INPUT_TSV --output OUTPUT_TSV
 
 The input TSV is the number of probands where each gene is causative, for example
 
@@ -94,4 +103,4 @@ ___
 ### Author
 Written by Maarten van den Ancker at the University of Edinburgh. 
 
-LLM Usage Disclosure: Coding tasks were assisted by the Language Models ChatGPT 4o, Claude Sonnet 4.5, and GitHub copilot. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
+LLM Usage Disclosure: Coding tasks were assisted by the Language Models GPT 4o, GPT 6 Luna, Claude Sonnet 4.5, and GitHub copilot. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).

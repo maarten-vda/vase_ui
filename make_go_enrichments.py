@@ -342,8 +342,8 @@ def main():
     parser = argparse.ArgumentParser(description="Process gnomAD data and convert a semicolon-delimited string into a dictionary.")
     parser.add_argument("--input", type=str, help="Path to genes_found_protein_only.tsv input file.")
     parser.add_argument("--output", type=str, help="Path to output.")
-    parser.add_argument("--goa", type=str, help="The path to the GO annotations file.")
-    parser.add_argument("--go", type=str, help="Path to the GO terms JSON file.")
+    parser.add_argument("--goa", type=str, default=str(data_dir / "goa_human.gaf.gz"), help="Path to the GO annotations file.")
+    parser.add_argument("--go", type=str, default=str(data_dir / "go.json"), help="Path to the GO terms JSON file.")
 
     
     # Parse the arguments

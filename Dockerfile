@@ -11,4 +11,6 @@ RUN pip install --no-cache-dir \
 
 COPY . .
 
+RUN python -c "from pathlib import Path; from urllib.request import urlretrieve; data = Path('/app/data'); data.mkdir(exist_ok=True); urlretrieve('https://current.geneontology.org/annotations/goa_human.gaf.gz', data / 'goa_human.gaf.gz'); urlretrieve('https://purl.obolibrary.org/obo/go.json', data / 'go.json')"
+
 ENTRYPOINT ["python", "/app/process_multisample_sheet.py"]

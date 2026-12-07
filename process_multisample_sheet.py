@@ -3,6 +3,7 @@ import pandas as pd
 import json
 from pathlib import Path
 import argparse
+import subprocess
 import numpy as np 
 import re
 import requests
@@ -10,6 +11,7 @@ import sys
 import ast
 import os
 import html
+import tempfile
 from urllib.parse import quote, quote_plus
 
 warnings.simplefilter(action='ignore', category=FutureWarning)
@@ -1209,16 +1211,35 @@ def main():
     parser.add_argument("--panel_path", required=False, default=None, help="Path to the gene panel list (optional)")
     parser.add_argument("--undiagnosed", required=False, help="Path to the undiagnosed family IDs list, same as the family IDs from the associated PED file (optional)")
     parser.add_argument("--go_scores", required=False, help="Path to GO enrichment scores TSV file (optional; see gitlab README)")
+    parser.add_argument("--make_go_enrichments", metavar="INPUT_TSV", help="Generate GO enrichment scores from this gene/proband count TSV using the bundled GO data")
     parser.add_argument("--ped", required=True, help="Path to corresponding PED file for input VASE report")
     args = parser.parse_args()
 
-    global ped_file_df, probands_list, male_probands_list
+    if args.go_scores and args.make_go_enrichments:
+        parser.error("--go_scores and --make_go_enrichments cannot be used together")
+
+    global ped_file_df, probands_list, male_probands_list, go_enrichments_df
     ped_file_df = pd.read_csv(args.ped, sep='\t', header=None, names=['family_id', 'individual_id', 'father_id', 'mother_id', 'sex', 'affected'])
     probands_list = ped_file_df[ped_file_df['affected'] == 2]['individual_id'].tolist()
     male_probands_list = ped_file_df[(ped_file_df['affected'] == 2) & (ped_file_df['sex'] == 1)]['individual_id'].tolist()
 
-    if args.go_scores:
-        global go_enrichments_df
+    if args.make_go_enrichments:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            go_scores_path = Path(temp_dir) / "go_scores.tsv"
+            make_go_script = Path(__file__).resolve().with_name("make_go_enrichments.py")
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(make_go_script),
+                    "--input",
+                    args.make_go_enrichments,
+                    "--output",
+                    str(go_scores_path),
+                ],
+                check=True,
+            )
+            go_enrichments_df = pd.read_csv(go_scores_path, sep='\t')
+    elif args.go_scores:
         go_enrichments_df = pd.read_csv(args.go_scores, sep='\t')
 
     input_file = args.input
