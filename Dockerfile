@@ -1,3 +1,13 @@
+FROM alpine:3.20 AS data
+RUN apk add --no-cache curl
+WORKDIR /data
+RUN curl -fsSL --retry 5 --retry-delay 5 -A "Mozilla/5.0 (compatible; docker-build)" \
+      -o goa_human.gaf.gz https://current.geneontology.org/annotations/goa_human.gaf.gz \
+ && curl -fsSL --retry 5 --retry-delay 5 -A "Mozilla/5.0 (compatible; docker-build)" \
+      -o go.json https://purl.obolibrary.org/obo/go.json \
+ && gzip -t goa_human.gaf.gz \
+ && sha256sum goa_human.gaf.gz go.json
+
 FROM python:3.10.11-slim
 
 WORKDIR /app
@@ -9,8 +19,7 @@ RUN pip install --no-cache-dir \
     scipy==1.15.1 \
     openpyxl==3.1.5
 
+COPY --from=data /data /app/data
 COPY . .
-
-RUN python -c "from pathlib import Path; from urllib.request import urlretrieve; data = Path('/app/data'); data.mkdir(exist_ok=True); urlretrieve('https://current.geneontology.org/annotations/goa_human.gaf.gz', data / 'goa_human.gaf.gz'); urlretrieve('https://purl.obolibrary.org/obo/go.json', data / 'go.json')"
 
 ENTRYPOINT ["python", "/app/process_multisample_sheet.py"]
