@@ -29,8 +29,8 @@ jobs:
           push: true
           provenance: false
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/vase:${{ github.ref_name }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/vase:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/vase_ui:${{ github.ref_name }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/vase_ui:latest
 
       - name: Show digest
         run: echo "${{ steps.build.outputs.digest }}"
