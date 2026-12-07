@@ -19,13 +19,11 @@ PROBAND_FIELD_PATTERN = re.compile(r'^(?:\d+/\d+|\.\/\.|None/None):.*')
 
 
 # Load required data files
-script_dir = os.path.dirname(os.path.abspath(__file__))
+data_dir = Path(__file__).resolve().parent / "data"
 
-known_dominant_genes = ['DNMT3A', 'LMNB1', 'LMNB2', 'DYRK1A', 'SOX5', 'SRCAP', 'GMNN', 'KIF11', 'IGF1R', 'KMT2A', 'KMT2D', 'COG4', 'CREBBP', 'TRIO']
-
-x_genes = ast.literal_eval(open(os.path.join(script_dir, "x_genes.txt")).read())
-uniprot_db_dict = ast.literal_eval(open(os.path.join(script_dir, "hs_uniprot.json")).read())
-gene_dict = ast.literal_eval(open(os.path.join(script_dir, "hs_gene_to_uniprot.json")).read())
+x_genes = ast.literal_eval((data_dir / "x_genes.txt").read_text())
+uniprot_db_dict = ast.literal_eval((data_dir / "hs_uniprot.json").read_text())
+gene_dict = ast.literal_eval((data_dir / "hs_gene_to_uniprot.json").read_text())
 
 ''' This part is for helper functions '''
 
@@ -1073,8 +1071,7 @@ def generate_html_table_section(df, sheet_name):
 
 def generate_html_report(table_section, output_file, per_gene_output, proband_tabs):
     # Read template and replace placeholders
-    script_dir = os.path.dirname(os.path.realpath(__file__))
-    template_path = Path(script_dir) / "template_multisample.html"
+    template_path = data_dir / "template_multisample.html"
     if not template_path.exists():
         print(f"Template file {template_path} not found!")
         return
@@ -1123,8 +1120,7 @@ def generate_per_gene_html_table_section(df, per_gene_df_line, undiagnosed_per_g
     return table_section
 
 def generate_per_gene_html(table_section, output, per_family_output, gene_tabs):
-    script_dir = os.path.dirname(os.path.realpath(__file__))
-    template_path = Path(script_dir) / "per_gene_view_template.html"
+    template_path = data_dir / "per_gene_view_template.html"
     if not template_path.exists():
         print(f"Template file {template_path} not found!")
         return

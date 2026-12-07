@@ -5,12 +5,12 @@ import numpy as np
 import json
 import requests
 from scipy.stats import rankdata
-import os
 import ast
 import gzip
+from pathlib import Path
 
-script_dir = os.path.dirname(os.path.abspath(__file__))
-gene_dict = ast.literal_eval(open(os.path.join(script_dir, "hs_gene_to_uniprot.json")).read())
+data_dir = Path(__file__).resolve().parent / "data"
+gene_dict = ast.literal_eval((data_dir / "hs_gene_to_uniprot.json").read_text())
 
 
 '''
