@@ -30,6 +30,10 @@ This requires the conda command and installs a conda environment in the default 
 	python process_multisample_sheet.py --input VASE_REPORT --ped PED --output OUTPUT.html 
 		[--panel_path PANEL] [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV] [--undiagnosed UNDIAGNOSED_IDS]
 
+When using the Apptainer image, invoke the same command with:
+
+	apptainer exec vase_ui.sif vase_ui --help
+
 ### Required Arguments
 
 		--input VASE_REPORT		Path to input VASE Excel report
