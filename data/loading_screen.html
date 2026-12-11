@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08121c">
+  <title>Variant Viewer — Loading</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #08121c;
+      color: #eef5f8;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      --muted: #8da1ad;
+      --mint: #73e5ce;
+      --blue: #79baff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      min-height: 100svh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 43%, rgba(35, 91, 103, .2), transparent 39%),
+        radial-gradient(ellipse at 50% 100%, rgba(29, 62, 90, .16), transparent 48%),
+        #08121c;
+    }
+
+    body::before {
+      position: fixed;
+      inset: 0;
+      content: "";
+      pointer-events: none;
+      opacity: .18;
+      background-image: linear-gradient(rgba(141, 174, 190, .07) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(141, 174, 190, .07) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(ellipse at center, black, transparent 78%);
+    }
+
+    .loader {
+      width: min(100% - 40px, 620px);
+      position: relative;
+      text-align: center;
+      animation: enter .8s cubic-bezier(.2, .75, .25, 1) both;
+    }
+
+    .brand {
+      display: inline-block;
+      margin-bottom: 27px;
+      color: #c5d4dc;
+      font-size: 14px;
+      font-weight: 650;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+
+    .visual {
+      height: 272px;
+      position: relative;
+      display: grid;
+      place-items: center;
+      isolation: isolate;
+      perspective: 850px;
+    }
+
+    .visual::before {
+      width: 240px;
+      height: 150px;
+      position: absolute;
+      z-index: -1;
+      content: "";
+      border-radius: 50%;
+      background: rgba(57, 174, 172, .13);
+      filter: blur(48px);
+      animation: breathe 7s ease-in-out infinite;
+    }
+
+    .helix {
+      width: min(100%, 465px);
+      height: auto;
+      overflow: visible;
+    }
+
+    .strand {
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 3.2;
+      filter: url(#strand-glow);
+    }
+
+    .strand-a { stroke: url(#strand-a-gradient); }
+    .strand-b { stroke: url(#strand-b-gradient); }
+
+    .rung-bar {
+      stroke: #9bbdc5;
+      stroke-linecap: round;
+      stroke-width: 1.5;
+      opacity: .68;
+      filter: drop-shadow(0 0 0 rgba(115, 229, 206, 0)) drop-shadow(0 0 0 rgba(115, 229, 206, 0)) drop-shadow(0 0 0 rgba(115, 229, 206, 0));
+      transition: stroke .45s ease, stroke-width .45s ease, opacity .45s ease, filter .45s ease;
+    }
+
+    .focus-rung.active .rung-bar {
+      stroke: #b1ffed;
+      stroke-width: 4;
+      opacity: 1;
+      filter: drop-shadow(0 0 7px rgba(115, 229, 206, .92)) drop-shadow(0 0 16px rgba(115, 229, 206, .88)) drop-shadow(0 0 27px rgba(115, 229, 206, .58));
+      transition-duration: .6s;
+    }
+
+    .rung-glow {
+      fill: none;
+      stroke: var(--mint);
+      stroke-linecap: round;
+      stroke-width: 12;
+      opacity: 0;
+      filter: blur(3px);
+      transition: opacity .45s ease;
+    }
+
+    .focus-rung.active .rung-glow {
+      opacity: .7;
+      transition-duration: .6s;
+    }
+
+    .focus-contact {
+      fill: none;
+      stroke: url(#contact-glow-gradient);
+      stroke-width: 4.5;
+      stroke-linecap: round;
+      opacity: 0;
+      filter: drop-shadow(0 0 5px rgba(115, 229, 206, .95));
+    }
+
+    .copy { margin-top: 0; }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(22px, 6vw, 27px);
+      font-weight: 570;
+      letter-spacing: -.045em;
+    }
+
+    .subtitle {
+      margin: 10px 0 23px;
+      color: var(--muted);
+      font-size: 13px;
+      letter-spacing: .005em;
+    }
+
+    .status {
+      min-height: 35px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 0 13px;
+      border: 1px solid rgba(138, 177, 190, .16);
+      border-radius: 999px;
+      background: rgba(16, 32, 43, .6);
+      color: #a9bdc6;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--mint);
+      box-shadow: 0 0 9px rgba(115, 229, 206, .75);
+      animation: status-pulse 1.8s ease-in-out infinite;
+    }
+
+    .progress {
+      width: 146px;
+      height: 2px;
+      position: relative;
+      margin: 25px auto 0;
+      overflow: hidden;
+      border-radius: 2px;
+      background: rgba(145, 171, 183, .13);
+    }
+
+    .progress::after {
+      width: 44%;
+      height: 100%;
+      position: absolute;
+      top: 0;
+      left: -44%;
+      content: "";
+      border-radius: inherit;
+      background: linear-gradient(90deg, transparent, var(--mint), #a4d8ff, transparent);
+      animation: progress 2.2s ease-in-out infinite;
+    }
+
+    .footnote {
+      margin: 30px 0 0;
+      color: #60737e;
+      font-size: 11px;
+      letter-spacing: .015em;
+    }
+
+    .copyright {
+      margin: 10px 0 0;
+      color: #50636e;
+      font-size: 10px;
+      letter-spacing: .01em;
+    }
+
+    @keyframes enter {
+      from { opacity: 0; transform: translateY(9px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes breathe {
+      0%, 100% { opacity: .55; transform: scale(.88); }
+      50% { opacity: 1; transform: scale(1.12); }
+    }
+
+    @keyframes status-pulse {
+      50% { opacity: .42; box-shadow: 0 0 3px rgba(115, 229, 206, .4); }
+    }
+
+    @keyframes progress {
+      0% { left: -44%; }
+      100% { left: 100%; }
+    }
+
+    @media (max-height: 620px) {
+      .brand { margin-bottom: 8px; }
+      .visual { height: 200px; }
+      .helix { width: min(100%, 355px); }
+      .footnote { margin-top: 18px; }
+      .copyright { margin-top: 8px; }
+    }
+
+  </style>
+</head>
+<body>
+  <main class="loader" role="status" aria-busy="true" aria-label="Preparing VASE UI variants">
+    <div class="brand">VASE UI</div>
+
+    <div class="visual" aria-hidden="true">
+      <svg class="helix" viewBox="0 0 380 180" role="presentation">
+        <defs>
+          <linearGradient id="strand-a-gradient" x1="25" y1="0" x2="355" y2="0" gradientUnits="userSpaceOnUse"></linearGradient>
+          <linearGradient id="strand-b-gradient" x1="25" y1="0" x2="355" y2="0" gradientUnits="userSpaceOnUse"></linearGradient>
+          <linearGradient id="contact-glow-gradient" x1="184" y1="0" x2="196" y2="0" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#d3fff4" stop-opacity="0"/>
+            <stop offset=".18" stop-color="#d3fff4" stop-opacity=".35"/>
+            <stop offset=".5" stop-color="#ffffff" stop-opacity="1"/>
+            <stop offset=".82" stop-color="#d3fff4" stop-opacity=".35"/>
+            <stop offset="1" stop-color="#d3fff4" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="strand-glow" x="-100%" y="-100%" width="300%" height="300%">
+            <feGaussianBlur stdDeviation="3" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+        <g>
+          <g id="rungs"></g>
+          <g id="strands"></g>
+          <g id="focus-contacts">
+            <path id="focus-contact-a" class="focus-contact"/>
+            <path id="focus-contact-b" class="focus-contact"/>
+          </g>
+        </g>
+      </svg>
+    </div>
+
+    <section class="copy" aria-hidden="true">
+      <h1>Preparing your view</h1>
+      <p class="subtitle">Your variant workspace is coming together.</p>
+      <div class="status"><span class="status-dot"></span>Loading variants</div>
+      <div class="progress"></div>
+      <p class="footnote">Securely preparing the data for display</p>
+      <p class="copyright">Copyright 2026 Maarten C. van den Ancker</p>
+    </section>
+  </main>
+  <script>
+    const rungLayer = document.querySelector("#rungs");
+    const strandsLayer = document.querySelector("#strands");
+    const strands = [
+      {
+        phase: 0,
+        className: "strand-a",
+        gradient: document.querySelector("#strand-a-gradient"),
+        backColor: [69, 132, 134],
+        frontColor: [131, 233, 209],
+        stops: [],
+        segments: []
+      },
+      {
+        phase: Math.PI,
+        className: "strand-b",
+        gradient: document.querySelector("#strand-b-gradient"),
+        backColor: [71, 103, 145],
+        frontColor: [143, 194, 255],
+        stops: [],
+        segments: []
+      }
+    ];
+    const focusContacts = [
+      document.querySelector("#focus-contact-a"),
+      document.querySelector("#focus-contact-b")
+    ];
+    const rungGroups = [];
+    const svgNamespace = "http://www.w3.org/2000/svg";
+    const gradientStopCount = 25;
+    const maxStrandSegments = 8;
+
+    for (const strand of strands) {
+      for (let index = 0; index < gradientStopCount; index++) {
+        const stop = document.createElementNS(svgNamespace, "stop");
+        stop.setAttribute("offset", `${index / (gradientStopCount - 1) * 100}%`);
+        strand.gradient.append(stop);
+        strand.stops.push(stop);
+      }
+
+      for (let index = 0; index < maxStrandSegments; index++) {
+        const path = document.createElementNS(svgNamespace, "path");
+        path.setAttribute("class", `strand ${strand.className}`);
+        strand.segments.push(path);
+        strandsLayer.append(path);
+      }
+    }
+
+    for (let index = 0; index < 13; index++) {
+      const group = document.createElementNS(svgNamespace, "g");
+      const glow = document.createElementNS(svgNamespace, "path");
+      const bar = document.createElementNS(svgNamespace, "path");
+      group.setAttribute("class", index === 6 ? "focus-rung" : "rung");
+      glow.setAttribute("class", "rung-glow");
+      bar.setAttribute("class", "rung-bar");
+      group.append(glow, bar);
+      rungLayer.append(group);
+      rungGroups.push({
+        group,
+        glow,
+        bar,
+        focus: index === 6,
+        x: 43 + index * 24.5
+      });
+    }
+
+    function smoothstep(value) {
+      return value * value * (3 - 2 * value);
+    }
+
+    function updateGradient(strand, phase) {
+      strand.stops.forEach((stop, index) => {
+        const progress = index / (gradientStopCount - 1) * 2 - 1;
+        const angle = progress * Math.PI * 2.5 + phase;
+        const depth = (Math.sin(angle) + 1) / 2;
+        const blend = smoothstep(depth);
+        const color = strand.backColor.map((channel, channelIndex) =>
+          Math.round(channel + (strand.frontColor[channelIndex] - channel) * blend)
+        );
+        stop.setAttribute("stop-color", `rgb(${color.join(", ")})`);
+      });
+    }
+
+    function makeStrandPath(phase, start, end) {
+      const points = [];
+      const samples = 36;
+      for (let index = 0; index <= samples; index++) {
+        const progress = start + (end - start) * index / samples;
+        const angle = progress * Math.PI * 2.5 + phase;
+        const x = 190 + progress * 165;
+        const y = 90 + Math.cos(angle) * 43;
+        points.push(`${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+      }
+      return points.join(" ");
+    }
+
+    function setFocusContact(path, phase, span, visible, glowOnset) {
+      const fade = visible ? Math.min(1, span / .12) : 0;
+      path.style.opacity = String(.95 * fade * glowOnset);
+      if (fade <= .001) {
+        path.setAttribute("d", "");
+        return;
+      }
+
+      const points = [];
+      const halfSpan = .035 * fade;
+      const samples = 12;
+      for (let index = 0; index <= samples; index++) {
+        const progress = -halfSpan + index / samples * halfSpan * 2;
+        const angle = progress * Math.PI * 2.5 + phase;
+        const x = 190 + progress * 165;
+        const y = 90 + Math.cos(angle) * 43;
+        points.push(`${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+      }
+      path.setAttribute("d", points.join(" "));
+    }
+
+    function renderStrands(span, rotation) {
+      for (const strand of strands) {
+        for (const segment of strand.segments) {
+          segment.setAttribute("d", "");
+        }
+      }
+
+      const frequency = Math.PI * 2.5;
+      const boundaries = [-span];
+      const firstRoot = Math.ceil((-span * frequency + rotation) / Math.PI);
+      const lastRoot = Math.floor((span * frequency + rotation) / Math.PI);
+      for (let index = firstRoot; index <= lastRoot; index++) {
+        const root = (index * Math.PI - rotation) / frequency;
+        if (root > -span + .00001 && root < span - .00001) {
+          boundaries.push(root);
+        }
+      }
+      boundaries.push(span);
+
+      const segmentCount = boundaries.length - 1;
+      for (let index = 0; index < segmentCount; index++) {
+        const start = boundaries[index];
+        const end = boundaries[index + 1];
+        const middle = (start + end) / 2;
+        const aIsFront = Math.sin(middle * frequency + rotation) >= 0;
+        const a = strands[0].segments[index];
+        const b = strands[1].segments[index];
+        a.setAttribute("d", makeStrandPath(rotation, start, end));
+        b.setAttribute("d", makeStrandPath(Math.PI + rotation, start, end));
+        strandsLayer.append(aIsFront ? b : a, aIsFront ? a : b);
+      }
+    }
+
+    function render(span, rotation, highlight, glowOnset) {
+      for (const strand of strands) {
+        const phase = strand.phase + rotation;
+        updateGradient(strand, phase);
+      }
+
+      renderStrands(span, rotation);
+
+      strands.forEach((strand, index) => {
+        setFocusContact(focusContacts[index], strand.phase + rotation, span, highlight, glowOnset);
+      });
+
+      for (const rung of rungGroups) {
+        const progress = (rung.x - 190) / 165;
+        if (Math.abs(progress) > span) {
+          rung.glow.setAttribute("d", "");
+          rung.bar.setAttribute("d", "");
+          continue;
+        }
+
+        const angle = progress * Math.PI * 2.5 + rotation;
+        const yA = 90 + Math.cos(angle) * 43;
+        const yB = 90 - Math.cos(angle) * 43;
+        const path = `M${rung.x} ${yA.toFixed(1)} L${rung.x} ${yB.toFixed(1)}`;
+        rung.glow.setAttribute("d", path);
+        rung.bar.setAttribute("d", path);
+        rung.group.classList.toggle("active", highlight && rung.focus);
+      }
+    }
+
+    const cycle = 8000;
+    const startedAt = performance.now();
+
+    function animate(now) {
+      const elapsed = (now - startedAt) % cycle;
+      let span;
+      if (elapsed < 1800) {
+        span = smoothstep(elapsed / 1800);
+      } else if (elapsed < 4800) {
+        span = 1;
+      } else if (elapsed < 6500) {
+        span = 1 - smoothstep((elapsed - 4800) / 1700);
+      } else {
+        span = 0;
+      }
+
+      const glowOnset = smoothstep(Math.max(0, Math.min(1, (elapsed - 2800) / 600)));
+      render(span, elapsed / cycle * Math.PI * 2, elapsed >= 2800 && elapsed < 7400, glowOnset);
+      requestAnimationFrame(animate);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
