@@ -18,6 +18,7 @@ warnings.simplefilter(action='ignore', category=FutureWarning)
 warnings.simplefilter(action='ignore', category=pd.errors.SettingWithCopyWarning)
 
 PROBAND_FIELD_PATTERN = re.compile(r'^(?:\d+/\d+|\.\/\.|None/None):.*')
+MAX_HTML_FILE_SIZE_BYTES = 20_000_000
 
 
 # Load required data files
@@ -501,7 +502,46 @@ def generate_per_gene_df(dfs, undiagnosed_ids, output):
         return concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df
 
 def make_hgvs_id(row):
-    gnomad_id = f"{row['chrom']}-{row['pos']}-{row['ref']}-{row['alts']}"
+    alt_alleles = str(row['alts']).split(',')
+    format_fields = str(row.get('FORMAT', '')).split(':')
+    try:
+        gt_index = format_fields.index('GT')
+    except ValueError:
+        gt_index = None
+
+    proband_ids = set(globals().get('probands_list', []))
+    causative_alt_indexes = set()
+    if gt_index is not None:
+        for column in row.index:
+            column_name = str(column)
+            if column_name.endswith('%raw'):
+                sample_id = column_name[:-4]
+            elif column_name in proband_ids:
+                sample_id = column_name
+            else:
+                continue
+            if sample_id not in proband_ids:
+                continue
+
+            sample_fields = str(row[column]).split(':')
+            if gt_index >= len(sample_fields):
+                continue
+            genotype = sample_fields[gt_index]
+            for allele_index in re.split(r'[/|]', genotype):
+                if allele_index.isdigit() and int(allele_index) > 0:
+                    alt_index = int(allele_index) - 1
+                    if alt_index < len(alt_alleles):
+                        causative_alt_indexes.add(alt_index)
+
+    if causative_alt_indexes:
+        selected_alts = [
+            alt_alleles[index] for index in sorted(causative_alt_indexes)
+        ]
+    else:
+        selected_alts = alt_alleles
+    gnomad_id = (
+        f"{row['chrom']}-{row['pos']}-{row['ref']}-{','.join(selected_alts)}"
+    )
     if row["HGVSc"] != "" and pd.notna(row["HGVSc"]): # If theres already an HGVS ID use that if not try and calculate
         hgvs_c = row["HGVSc"].split(":")[1]
         if row["HGVSp"] != "" and pd.notna(row["HGVSp"]):
@@ -1071,8 +1111,110 @@ def generate_html_table_section(df, sheet_name):
     
     return table_section
 
-def generate_html_report(table_section, output_file, per_gene_output, proband_tabs):
-    # Read template and replace placeholders
+def script_json(value):
+    return json.dumps(value).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+
+
+def numbered_html_paths(output_file, count):
+    output_path = Path(output_file)
+    paths = [output_path]
+    paths.extend(
+        output_path.with_name(f"{output_path.stem}_part_{index:03d}{output_path.suffix}")
+        for index in range(2, count + 1)
+    )
+    return paths
+
+
+def generate_html_chunks(section_items, output_file, render_html, report_kind, max_bytes=MAX_HTML_FILE_SIZE_BYTES):
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be greater than zero")
+
+    section_ids = [section_id for section_id, _ in section_items]
+    if len(section_ids) != len(set(section_ids)):
+        raise ValueError(f"{report_kind} report section IDs must be unique")
+
+    output_path = Path(output_file)
+    provisional_file_map = [(section_id, output_path.name) for section_id in section_ids]
+    longest_default = max(
+        section_ids,
+        key=lambda section_id: len(script_json(section_id).encode("utf-8")),
+        default="",
+    )
+    empty_page = render_html(
+        "",
+        section_ids,
+        provisional_file_map,
+        output_path.name,
+        longest_default,
+    )
+    base_size = len(empty_page.encode("utf-8"))
+
+    chunks = []
+    current_chunk = []
+    current_size = base_size
+    for section_id, section_html in section_items:
+        section_size = len(section_html.encode("utf-8"))
+        if current_chunk and current_size + section_size > max_bytes:
+            chunks.append(current_chunk)
+            current_chunk = []
+            current_size = base_size
+        current_chunk.append((section_id, section_html))
+        current_size += section_size
+
+    if current_chunk or not chunks:
+        chunks.append(current_chunk)
+
+    while True:
+        paths = numbered_html_paths(output_path, len(chunks))
+        file_map = []
+        for chunk_index, chunk in enumerate(chunks):
+            file_map.extend((section_id, paths[chunk_index].name) for section_id, _ in chunk)
+
+        pages = []
+        adjusted_chunks = []
+        needs_repartition = False
+        for chunk_index, chunk in enumerate(chunks):
+            default_section = chunk[0][0] if chunk else ""
+            page_html = render_html(
+                "".join(section_html for _, section_html in chunk),
+                section_ids,
+                file_map,
+                paths[chunk_index].name,
+                default_section,
+            )
+            page_size = len(page_html.encode("utf-8"))
+
+            if page_size > max_bytes and len(chunk) > 1:
+                midpoint = len(chunk) // 2
+                adjusted_chunks.extend((chunk[:midpoint], chunk[midpoint:]))
+                needs_repartition = True
+            else:
+                adjusted_chunks.append(chunk)
+                pages.append((paths[chunk_index], page_html, page_size, chunk))
+
+        if needs_repartition:
+            chunks = adjusted_chunks
+            continue
+
+        for path, page_html, page_size, chunk in pages:
+            if page_size > max_bytes:
+                section_description = (
+                    f"containing only section {chunk[0][0]!r}"
+                    if chunk
+                    else "with no report sections"
+                )
+                print(
+                    f"Warning: {report_kind} HTML {section_description} is {page_size:,} bytes, "
+                    f"exceeding the {max_bytes:,}-byte limit and cannot be split further.",
+                    file=sys.stderr,
+                )
+            path.write_bytes(page_html.encode("utf-8"))
+            print(f"{report_kind} HTML report generated and saved to {path} ({page_size:,} bytes)")
+
+        return [path for path, _, _, _ in pages]
+
+
+def generate_html_report(section_items, output_file, per_gene_output, max_bytes=MAX_HTML_FILE_SIZE_BYTES):
     template_path = data_dir / "template_multisample.html"
     if not template_path.exists():
         print(f"Template file {template_path} not found!")
@@ -1081,19 +1223,22 @@ def generate_html_report(table_section, output_file, per_gene_output, proband_ta
     with open(template_path, 'r') as f:
         template = f.read()
 
-    default_proband = proband_tabs[0] if proband_tabs else ""
-    
-    # Replace placeholders
-    html_content = template.replace("{{TABLE_SECTION}}", table_section)
-    html_content = html_content.replace("{{PROBAND_TABS}}", str(proband_tabs))
-    html_content = html_content.replace("{{DEFAULT_PROBAND}}", json.dumps(default_proband))
-    html_content = html_content.replace("{{PER_GENE_FPATH}}", per_gene_output)
+    def render_html(table_section, proband_tabs, file_map, current_file, default_proband):
+        html_content = template.replace("{{TABLE_SECTION}}", table_section)
+        html_content = html_content.replace("{{PROBAND_TABS}}", script_json(proband_tabs))
+        html_content = html_content.replace("{{DEFAULT_PROBAND}}", script_json(default_proband))
+        html_content = html_content.replace("{{PROBAND_FILE_MAP}}", script_json(file_map))
+        html_content = html_content.replace("{{CURRENT_REPORT_FILE}}", script_json(current_file))
+        html_content = html_content.replace("{{PER_GENE_FPATH}}", Path(per_gene_output).name)
+        return html_content
 
-    # Write output
-    with open(output_file, 'w') as f:
-        f.write(html_content)
-    
-    print(f"HTML report generated and saved to {output_file}")
+    return generate_html_chunks(
+        section_items,
+        output_file,
+        render_html,
+        "Family",
+        max_bytes,
+    )
 
 def generate_per_gene_html_table_section(df, per_gene_df_line, undiagnosed_per_gene_df_line, gene):
 
@@ -1121,7 +1266,7 @@ def generate_per_gene_html_table_section(df, per_gene_df_line, undiagnosed_per_g
 
     return table_section
 
-def generate_per_gene_html(table_section, output, per_family_output, gene_tabs):
+def generate_per_gene_html(section_items, output, per_family_output, max_bytes=MAX_HTML_FILE_SIZE_BYTES):
     template_path = data_dir / "per_gene_view_template.html"
     if not template_path.exists():
         print(f"Template file {template_path} not found!")
@@ -1130,17 +1275,25 @@ def generate_per_gene_html(table_section, output, per_family_output, gene_tabs):
     with open(template_path, 'r') as f:
         template = f.read()
 
-    gene_tabs = sorted(gene_tabs)  # Sort gene tabs alphabetically
-    default_gene = f'"{gene_tabs[0]}"' if gene_tabs else '""'
+    section_items = sorted(section_items, key=lambda section: section[0])
+    gene_tabs = sorted(section_id for section_id, _ in section_items)
 
-    html_content = template.replace("{{TABLE_SECTION}}", table_section)
-    html_content = html_content.replace("{{GENE_LIST}}", str(gene_tabs))
-    html_content = html_content.replace("{{DEFAULT_GENE}}", default_gene) # make it a string to prevent object HTMLDivElement class
-    html_content = html_content.replace("{{PER_FAMILY_FPATH}}", per_family_output)
-    with open(output, 'w') as f:
-        f.write(html_content)
+    def render_html(table_section, _, file_map, current_file, default_gene):
+        html_content = template.replace("{{TABLE_SECTION}}", table_section)
+        html_content = html_content.replace("{{GENE_LIST}}", script_json(gene_tabs))
+        html_content = html_content.replace("{{DEFAULT_GENE}}", script_json(default_gene))
+        html_content = html_content.replace("{{GENE_FILE_MAP}}", script_json(file_map))
+        html_content = html_content.replace("{{CURRENT_REPORT_FILE}}", script_json(current_file))
+        html_content = html_content.replace("{{PER_FAMILY_FPATH}}", Path(per_family_output).name)
+        return html_content
 
-    print(f"Per-gene HTML report generated and saved to {output}")
+    return generate_html_chunks(
+        section_items,
+        output,
+        render_html,
+        "Per-gene",
+        max_bytes,
+    )
 
 def process_df(df):
 
@@ -1287,8 +1440,7 @@ def main():
     ''' Main data processing and HTML generation '''
     # Process the data
     dfs = load_and_process_vase_report(input_file)
-    cumulative_table_section = ""
-    proband_tabs = []
+    family_sections = []
 
     # Filter DataFrames based on gene panel if provided
     if panel or panel_file:
@@ -1302,15 +1454,14 @@ def main():
             lambda x: ','.join(sorted(set(x.dropna()))) if x.name == 'INHERITANCE' else (x.iloc[0] if x.notnull().any() else None)
         )
 
-    # Generate per-family HTML table section for each sheet and concatenate HTMLs
+    # Generate one complete HTML section per family for size-aware report splitting.
     for sheet_name, df in dfs.items():
         dfs[sheet_name] = process_df(df)
         table_section = generate_html_table_section(dfs[sheet_name], sheet_name)
-        cumulative_table_section += table_section
-        proband_tabs.append(sheet_name)
+        family_sections.append((sheet_name, table_section))
 
     print("Generating HTML report...")
-    generate_html_report(cumulative_table_section, output_file, per_gene_html, proband_tabs)
+    generate_html_report(family_sections, output_file, per_gene_html)
 
     # Per-gene view data processing
     print("Generating per-gene statistics spreadsheet...")
@@ -1318,8 +1469,7 @@ def main():
 
     # Per-gene view HTML generation
     print("Generating per-gene HTML report...")
-    cumulative_per_gene_table_section = ""
-    gene_tabs = []
+    gene_sections = []
     if not concatenated_df.empty and 'Gene' in concatenated_df.columns:
         for gene in concatenated_df['Gene'].dropna().unique():
             if gene == '':
@@ -1333,10 +1483,9 @@ def main():
             table_section = generate_per_gene_html_table_section(
                 gene_df, per_gene_df_line, undiagnosed_per_gene_df_line, gene
             )
-            cumulative_per_gene_table_section += table_section
-            gene_tabs.append(gene)
+            gene_sections.append((gene, table_section))
 
-    generate_per_gene_html(cumulative_per_gene_table_section, per_gene_html, output_file, gene_tabs)
+    generate_per_gene_html(gene_sections, per_gene_html, output_file)
 
 if __name__ == "__main__":
     main()

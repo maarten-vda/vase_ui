@@ -6,6 +6,8 @@ VASE UI is used to convert Excel variant reports produced by [VASE](https://gith
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
 3. Per-gene statistics: Excel report on counts of variants in all covered genes. This allows quick searching of genes with recurrent variants, or known disease genes with relevant variants in undiagnosed probands.
 
+The family and per-gene HTML reports are automatically split into numbered parts when needed to keep each file at or below 20 MB. The original output filename is used for the first part, with later parts named `_part_002`, `_part_003`, and so on. Each part's selector lists every family or gene, and selecting one in another part opens the corresponding file. A single family or gene is kept intact even if it exceeds 20 MB; the generator prints a warning in that case.
+
 ___
 ## Usage/Options
 VASE UI has only been tested in a singular conda environment running the following. A YAML file is supplied to create a conda environment with the required dependencies with `conda env create -f environment.yml`
