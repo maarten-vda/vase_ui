@@ -1,0 +1,14 @@
+##fileformat=VCFv4.2
+##contig=<ID=17,length=83257441>
+##INFO=<ID=AC,Number=A,Type=Integer,Description="Alternate allele count">
+##INFO=<ID=AN,Number=1,Type=Integer,Description="Total allele count">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="VEP-style annotations. Format: Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|Existing_variation|DISTANCE|STRAND|FLAGS|SYMBOL_SOURCE|HGNC_ID|CANONICAL|MANE_SELECT|TSL|APPRIS|CCDS|ENSP|SWISSPROT|TREMBL|UNIPARC|UNIPROT_ISOFORM|AF|gnomADe_AF|gnomADg_AF|CLIN_SIG|PUBMED|SpliceAI_pred_DS_AG|SpliceAI_pred_DS_AL|SpliceAI_pred_DS_DG|SpliceAI_pred_DS_DL|CADD_PHRED|AlphaMissense_score|ESM1b_score|VARITY_R_score|SIFT|PolyPhen|VARIANT_CLASS">
+##INFO=<ID=SpliceAI,Number=1,Type=String,Description="SpliceAI annotation">
+##FILTER=<ID=PASS,Description="All filters passed">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TEST_PROBAND
+17	7673803	.	C	T	512	PASS	AC=1;AN=2;CSQ=T|missense_variant|MODERATE|TP53|ENSG00000141510|Transcript|ENST00000269305|protein_coding|4/11||ENST00000269305.9:c.215C>G|ENSP00000269305.4:p.Pro72Arg|215|215|72|P/R|Ccg/Gcg|rs1042522||1||HGNC|11998|YES|NM_000546.6|1|principal1|CCDS11118.1|ENSP00000269305|P04637||UPI0000000A2E|P04637-1|0.02|0.01|0.02|uncertain_significance|12345678|0.01|0.02|0.03|0.04|25.3|0.82|-11.2|0.71|deleterious(0.01)|probably_damaging(0.99)|SNV;SpliceAI=T|TP53|0.01|0.02|0.03|0.04|0.05	GT:AD:DP:GQ	0/1:18,16:34:99
+17	7673804	.	G	A	420	PASS	AC=1;AN=2;CSQ=A|splice_donor_variant&missense_variant|HIGH|TP53|ENSG00000141510|Transcript|ENST00000269305|protein_coding||7/11|ENST00000269305.9:c.672+1G>A|ENSP00000269305.4:p.?|672+1|672+1|224|G/A|Ggt/Agt|rs999999||1||HGNC|11998|YES|NM_000546.6|1|principal1|CCDS11118.1|ENSP00000269305|P04637||UPI0000000A2E|P04637-1|0.0001|0.00005|0.0001|pathogenic|87654321|0.91|0.02|0.85|0.03|31.7|0.94|-15.8|0.92|deleterious(0.001)|probably_damaging(0.99)|SNV;SpliceAI=T|TP53|0.79|0.02|0.91|0.03|0.91	GT:AD:DP:GQ	0/1:21,19:40:99
