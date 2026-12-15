@@ -1,6 +1,7 @@
 import warnings
 import pandas as pd
 import json
+from collections import defaultdict
 from pathlib import Path
 import argparse
 import subprocess
@@ -159,49 +160,257 @@ def get_go_enrichments(uniprot):
     except Exception as e:
         return '', '', '', uniprot
 
-def calculate_n_probands(gene_df, genotype):
-    n_probands = 0
-    global probands_list
-    merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
-    for inheritance_dict in merged_proband_columns:
-        for key, value in inheritance_dict.items():
-            if key in probands_list:
-                proband_genotype = value.split(':')[0]
-                if proband_genotype == genotype:
-                    n_probands += 1
-    return n_probands
+def calculate_gene_proband_stats(gene_df, proband_ids, male_probands, is_x_linked):
+    n_hom_probands = 0
+    n_het_probands = 0
+    n_comp_het_probands = 0
+    n_x_linked_hemizygotes = 0
+    probands_with_variants = set()
 
-def calculate_n_comphets(gene_df):
-    n_comp_hets = 0
-    probands_with_variants = []
-    global probands_list
-    merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
-    for inheritance_dict in merged_proband_columns:
+    for merged_proband_fields in gene_df['merged2']:
+        inheritance_dict = ast.literal_eval(merged_proband_fields)
         for key, value in inheritance_dict.items():
-            if key in probands_list:
-                if key not in probands_with_variants:
-                    probands_with_variants.append(key)
-                elif key in probands_with_variants:
-                    n_comp_hets += 1
-    return n_comp_hets
+            if key not in proband_ids:
+                continue
 
-def calculate_n_x_linked_hemizygotes(gene_df):
-    global x_genes
-    global ped_file_df
-    global male_probands_list
-    gene = gene_df['Gene'].iloc[0]
-    if gene in x_genes:
-        merged_proband_columns = gene_df['merged2'].apply(ast.literal_eval)
-        n_hemizygotes = 0
-        for inheritance_dict in merged_proband_columns:
-            for key, value in inheritance_dict.items():
-                if key in male_probands_list:
-                    proband_genotype = value.split(':')[0]
-                    if proband_genotype == '1/1':
-                        n_hemizygotes += 1
-        return n_hemizygotes
-    elif gene not in x_genes:
-        return 0
+            genotype = value.split(':')[0]
+            if genotype == '1/1':
+                n_hom_probands += 1
+            elif genotype == '0/1':
+                n_het_probands += 1
+
+            if key in probands_with_variants:
+                n_comp_het_probands += 1
+            else:
+                probands_with_variants.add(key)
+
+            if is_x_linked and key in male_probands and genotype == '1/1':
+                n_x_linked_hemizygotes += 1
+
+    return (
+        n_hom_probands,
+        n_het_probands,
+        n_comp_het_probands,
+        n_x_linked_hemizygotes,
+    )
+
+
+def get_report_samples_by_family(dfs, ped_file_df):
+    ped_sample_ids = set(ped_file_df['individual_id'].astype(str))
+    report_samples_by_family = {}
+    for family_id, df in dfs.items():
+        report_samples_by_family[str(family_id)] = {
+            str(column).split('%', 1)[0]
+            for column in df.columns
+            if str(column).split('%', 1)[0] in ped_sample_ids
+        }
+    return report_samples_by_family
+
+
+def parse_path_list(value, argument_name):
+    paths = [path.strip() for path in value.split(',')]
+    if not paths or any(not path for path in paths):
+        raise ValueError(f"{argument_name} must be a comma-separated list of non-empty paths")
+    return paths
+
+
+def build_output_names(input_files, output_prefix=None):
+    output_names = []
+    for input_file in input_files:
+        if output_prefix:
+            prefix = output_prefix
+            if prefix.endswith(('.html', '.xlsx')):
+                prefix = prefix[:-5]
+            if len(input_files) > 1:
+                prefix = f"{prefix}_{Path(input_file).stem}"
+        else:
+            prefix = Path(input_file).stem
+        output_names.append(prefix)
+
+    if len(output_names) != len(set(output_names)):
+        raise ValueError("Input files produce duplicate output names; provide distinct input filenames or --output")
+    return output_names
+
+
+def normalize_variant_component(value):
+    if isinstance(value, (int, float, np.integer, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def get_gene_variant_sets(dfs):
+    variants_by_gene = defaultdict(set)
+    variant_columns = ['chrom', 'pos', 'ref', 'alts']
+    for df in dfs.values():
+        if not {'Gene', *variant_columns} <= set(df.columns):
+            continue
+        for row in df[['Gene', *variant_columns]].itertuples(index=False, name=None):
+            gene, *variant = row
+            if pd.isna(gene) or str(gene) == '':
+                continue
+            if any(pd.isna(value) for value in variant):
+                continue
+            variants_by_gene[str(gene)].add(
+                tuple(normalize_variant_component(value) for value in variant)
+            )
+    return dict(variants_by_gene)
+
+
+def get_intersection_counts(current_variants, comparison_variants):
+    return {
+        filename: {
+            gene: len(variants & comparison_variants.get(gene, set()))
+            for gene, variants in current_variants.items()
+        }
+        for filename, comparison_variants in comparison_variants.items()
+    }
+
+
+def add_intersection_columns(per_gene_df, intersection_counts):
+    for filename, counts_by_gene in intersection_counts.items():
+        per_gene_df[f"n_isec_{filename}"] = (
+            per_gene_df['Gene'].map(counts_by_gene).fillna(0).astype(int)
+        )
+    return per_gene_df
+
+
+def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
+    proband_rows = ped_file_df[pd.to_numeric(ped_file_df['affected'], errors='coerce') == 2]
+    proband_ids = set(proband_rows['individual_id'].astype(str))
+    male_proband_ids = set(
+        proband_rows.loc[pd.to_numeric(proband_rows['sex'], errors='coerce') == 1, 'individual_id'].astype(str)
+    )
+
+    n_trios = 0
+    n_doublets = 0
+    n_singletons = 0
+    for _, proband in proband_rows.iterrows():
+        family_samples = report_samples_by_family.get(str(proband['family_id']), set())
+        has_father = (
+            not pd.isna(proband['father_id'])
+            and str(proband['father_id']).strip() not in {'', '0', '.', 'nan', 'None'}
+            and str(proband['father_id']) in family_samples
+        )
+        has_mother = (
+            not pd.isna(proband['mother_id'])
+            and str(proband['mother_id']).strip() not in {'', '0', '.', 'nan', 'None'}
+            and str(proband['mother_id']) in family_samples
+        )
+        if has_father and has_mother:
+            n_trios += 1
+        elif has_father or has_mother:
+            n_doublets += 1
+        else:
+            n_singletons += 1
+
+    variant_probands = defaultdict(set)
+    variant_class_probands = {
+        'homozygous': defaultdict(set),
+        'heterozygous': defaultdict(set),
+        'hemizygous': defaultdict(set),
+    }
+    gene_variant_probands = defaultdict(set)
+    compound_het_variants = defaultdict(set)
+
+    if not variant_df.empty and {'chrom', 'pos', 'ref', 'alts', 'Gene', 'merged2'} <= set(variant_df.columns):
+        for _, variant in variant_df.iterrows():
+            gene = str(variant['Gene'])
+            if pd.isna(variant['Gene']) or gene == '':
+                continue
+            variant_id = tuple(variant[column] for column in ('chrom', 'pos', 'ref', 'alts'))
+            if any(pd.isna(value) for value in variant_id):
+                continue
+
+            inheritance_dict = variant['merged2']
+            if not isinstance(inheritance_dict, dict):
+                inheritance_dict = ast.literal_eval(inheritance_dict)
+
+            for sample_id, raw_call in inheritance_dict.items():
+                sample_id = str(sample_id)
+                if sample_id not in proband_ids:
+                    continue
+                genotype = str(raw_call).split(':', 1)[0]
+                alleles = re.split(r'[/|]', genotype)
+                if not alleles or any(allele in {'', '.'} for allele in alleles):
+                    continue
+                alternate_alleles = [allele for allele in alleles if allele != '0']
+                if not alternate_alleles:
+                    continue
+
+                variant_probands[variant_id].add(sample_id)
+                gene_variant_probands[(gene, variant_id)].add(sample_id)
+
+                is_homozygous = len(alleles) == 2 and len(set(alleles)) == 1
+                is_heterozygous = len(alleles) == 2 and len(set(alleles)) > 1
+                is_hemizygous = (
+                    sample_id in male_proband_ids
+                    and gene in x_genes
+                    and (len(alleles) == 1 or is_homozygous)
+                )
+                if is_homozygous:
+                    variant_class_probands['homozygous'][variant_id].add(sample_id)
+                if is_heterozygous:
+                    variant_class_probands['heterozygous'][variant_id].add(sample_id)
+                    compound_het_variants[(gene, sample_id)].add(variant_id)
+                if is_hemizygous:
+                    variant_class_probands['hemizygous'][variant_id].add(sample_id)
+
+    def variant_count_and_scaled_count(carriers_by_variant):
+        return len(carriers_by_variant), sum(len(carriers) for carriers in carriers_by_variant.values())
+
+    n_unique_homozygous, n_scaled_homozygous = variant_count_and_scaled_count(
+        variant_class_probands['homozygous']
+    )
+    n_unique_heterozygous, n_scaled_heterozygous = variant_count_and_scaled_count(
+        variant_class_probands['heterozygous']
+    )
+    n_unique_hemizygous, n_scaled_hemizygous = variant_count_and_scaled_count(
+        variant_class_probands['hemizygous']
+    )
+    recurrent_variants = {
+        variant_id: carriers
+        for variant_id, carriers in variant_probands.items()
+        if len(carriers) > 1
+    }
+    n_recurrent_genes = len({
+        gene
+        for (gene, _), carriers in gene_variant_probands.items()
+        if len(carriers) > 1
+    })
+    n_compound_het_probands = len({
+        sample_id
+        for (_, sample_id), variants in compound_het_variants.items()
+        if len(variants) > 1
+    })
+    n_unique_genes = (
+        len(set(variant_df['Gene'].dropna().astype(str)) - {''})
+        if 'Gene' in variant_df.columns else 0
+    )
+
+    return [
+        ('Number of probands', len(proband_ids)),
+        ('Number of trios', n_trios),
+        ('Number of doublets', n_doublets),
+        ('Number of singletons', n_singletons),
+        ('Number of unique genes', n_unique_genes),
+        ('Number of unique homozygous variants', n_unique_homozygous),
+        ('Number of homozygous variants scaled by how many probands they are found in', n_scaled_homozygous),
+        ('Number of unique heterozygous variants', n_unique_heterozygous),
+        ('Number of heterozygous variants scaled by probands', n_scaled_heterozygous),
+        ('Number of unique hemizygous variants', n_unique_hemizygous),
+        ('Number of hemizygous variants scaled by probands', n_scaled_hemizygous),
+        ('Number of unique recurrent variants', len(recurrent_variants)),
+        ('Number of recurrent variants scaled by number of probands', sum(
+            len(carriers) for carriers in recurrent_variants.values()
+        )),
+        ('Number of genes with recurrent variants', n_recurrent_genes),
+        ('Number of compound heterozygous probands', n_compound_het_probands),
+    ]
+
+
+def write_cohort_stats(ped_file_df, report_samples_by_family, variant_df, output_path):
+    stats = calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df)
+    pd.DataFrame(stats, columns=['Statistic', 'Count']).to_csv(output_path, sep='\t', index=False)
 
 
 '''This part is for dataframe processing'''
@@ -331,7 +540,7 @@ def create_remaining_annotations_table(df, core_table, inheritance_table, vep_ta
 def concatenate_dfs(dfs):
     global uniprot_db_dict
     global gene_dict
-    concatenated_df = None
+    family_dfs = []
     for sheet_name, df in dfs.items(): # merge proband fields to get same dimensions and concatenate df
         if df.empty:
             continue
@@ -346,16 +555,24 @@ def concatenate_dfs(dfs):
                 raw_columns.append(str(col))
 
         ### What this block does is merge all proband fields into two columns, merged2 which contains raw PROBAND fields and merged_proband_columns which is the display output
+        column_positions = {column: index for index, column in enumerate(df.columns)}
+        proband_field_positions = [
+            (
+                col,
+                column_positions[f"{col}%raw"],
+                column_positions[col],
+            )
+            for col in interpretable_columns
+        ]
         raw_merge = []
         interpretable_merge = []
-        for idx, row in df.iterrows():
+        for row in df.itertuples(index=False, name=None):
             merged_proband_fields = {}
             merged_proband_interpretable = {}
-            for col in interpretable_columns:
-                col_raw = f"{col}%raw"
-                merged_proband_fields[col] = row[col_raw]
+            for col, raw_position, interpretable_position in proband_field_positions:
+                merged_proband_fields[col] = row[raw_position]
                 bold_col = f"<b>{col}</b>"
-                merged_proband_interpretable[bold_col] = row[col]
+                merged_proband_interpretable[bold_col] = row[interpretable_position]
             raw_merge.append(str(merged_proband_fields))
             interpretable_merge.append(str(merged_proband_interpretable).replace("{", "").replace("}", "").replace(",", "").replace("'", ""))
 
@@ -365,13 +582,11 @@ def concatenate_dfs(dfs):
         # drop the original proband columns
         df = df.drop(columns=raw_columns, errors='ignore')   
         df = df.drop(columns=interpretable_columns, errors='ignore')
-        # Concatenate the DataFrame
-        if concatenated_df is None:
-            concatenated_df = df
-        else:
-            concatenated_df = pd.concat([concatenated_df, df], ignore_index=True)
+        family_dfs.append(df)
 
-    if concatenated_df is None:
+    if family_dfs:
+        concatenated_df = pd.concat(family_dfs, ignore_index=True)
+    else:
         concatenated_df = pd.DataFrame(columns=['Gene'])
 
     per_gene_stats = {}
@@ -382,10 +597,10 @@ def concatenate_dfs(dfs):
     if "" in genes_covered:
         genes_covered.remove("")
 
-    for i in genes_covered: # calculate stats
-        # filter the concatenated_df for each gene
-        gene_df = concatenated_df[concatenated_df['Gene'] == i]
-        if gene_df.empty:
+    proband_ids = set(probands_list)
+    male_probands = set(male_probands_list)
+    for i, gene_df in concatenated_df.groupby('Gene', sort=False, dropna=False):
+        if pd.isna(i) or i == "":
             continue
         uniprot = gene_dict[i] if i in gene_dict else get_uniprot_from_gene_df(gene_df, i)
         gene_name = uniprot_db_dict[uniprot]['gene_name'] if uniprot in uniprot_db_dict else '' # This just gets the full name e.g. Proteinase K instead of PRTK
@@ -401,11 +616,15 @@ def concatenate_dfs(dfs):
         # calculate the relevant statistics for the gene
         total_n_variants = gene_df.shape[0]
         columns_to_check = ['chrom', 'pos', 'ref', 'alts']
-        n_recurrent = gene_df.groupby(columns_to_check).size().reset_index(name='count').query('count > 1').shape[0] ## This is the number of recurrent groups, so the number of times it recurs doesnt influence
-        n_hom_probands = calculate_n_probands(gene_df, '1/1')
-        n_het_probands = calculate_n_probands(gene_df, '0/1')
-        n_comp_het_probands = calculate_n_comphets(gene_df)
-        n_x_linked_hemizygotes = calculate_n_x_linked_hemizygotes(gene_df)
+        n_recurrent = int(gene_df.groupby(columns_to_check).size().gt(1).sum())
+        (
+            n_hom_probands,
+            n_het_probands,
+            n_comp_het_probands,
+            n_x_linked_hemizygotes,
+        ) = calculate_gene_proband_stats(
+            gene_df, proband_ids, male_probands, i in x_genes
+        )
 
         # store the statistics in the per_gene_stats dictionary
         per_gene_stats[i] = {
@@ -428,7 +647,8 @@ def concatenate_dfs(dfs):
 
     return concatenated_df, per_gene_stats, len(genes_covered), no_go_scores
 
-def generate_per_gene_df(dfs, undiagnosed_ids, output):
+def generate_per_gene_df(dfs, undiagnosed_ids, output, intersection_counts=None):
+    intersection_counts = intersection_counts or {}
     undiagnosed_dfs = {sheet_name: df for sheet_name, df in dfs.items() if sheet_name in undiagnosed_ids}
     if len(undiagnosed_dfs) == 0: # Alt processing for when submitted without undiagnosed family ids variable
         concatenated_undiagnosed_df = pd.DataFrame()
@@ -442,6 +662,7 @@ def generate_per_gene_df(dfs, undiagnosed_ids, output):
         per_gene_df.index.name = 'Gene'
         per_gene_df.reset_index(inplace=True)
         per_gene_df = per_gene_df.sort_values(by='Gene', ascending=True)
+        per_gene_df = add_intersection_columns(per_gene_df, intersection_counts)
         per_gene_df.replace(to_replace=r'^\s*$', value=0, regex=True, inplace=True)
         per_gene_df.fillna(0, inplace=True)
         per_gene_df.to_excel(output, index=False)
@@ -483,6 +704,7 @@ def generate_per_gene_df(dfs, undiagnosed_ids, output):
             if undiag_col in undiagnosed_cols:
                 reordered_cols.append(undiag_col)
         per_gene_df = per_gene_df[reordered_cols]
+        per_gene_df = add_intersection_columns(per_gene_df, intersection_counts)
         per_gene_df.replace(to_replace=r'^\s*$', value=0, regex=True, inplace=True)
         per_gene_df.fillna(0, inplace=True)
         per_gene_df.to_excel(output, index=False)
@@ -501,7 +723,7 @@ def generate_per_gene_df(dfs, undiagnosed_ids, output):
 
         return concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df
 
-def make_hgvs_id(row):
+def make_hgvs_id(row, proband_ids=None, proband_columns=None):
     alt_alleles = str(row['alts']).split(',')
     format_fields = str(row.get('FORMAT', '')).split(':')
     try:
@@ -509,10 +731,13 @@ def make_hgvs_id(row):
     except ValueError:
         gt_index = None
 
-    proband_ids = set(globals().get('probands_list', []))
+    if proband_ids is None:
+        proband_ids = set(globals().get('probands_list', []))
+    if proband_columns is None:
+        proband_columns = row.index
     causative_alt_indexes = set()
     if gt_index is not None:
-        for column in row.index:
+        for column in proband_columns:
             column_name = str(column)
             if column_name.endswith('%raw'):
                 sample_id = column_name[:-4]
@@ -605,22 +830,26 @@ def format_spliceai(row):
         row["SpliceAI"] = "No score available"
         return row
 
-def format_proband_fields(row):
-    row = row.replace('None/None', './.', regex=True)
+def format_proband_fields(row, proband_columns=None):
     format_fields = row['FORMAT'].split(':') if 'FORMAT' in row and pd.notna(row['FORMAT']) else []
-    proband_columns = []
-
-    # Check each column's value in the first row against the pattern
-    for col in row.index:
-        if PROBAND_FIELD_PATTERN.match(str(row[col])):
-            proband_columns.append(col)
+    format_indexes = {}
+    for index, field in enumerate(format_fields):
+        format_indexes.setdefault(field, index)
+    if proband_columns is None:
+        proband_columns = [
+            col for col in row.index
+            if PROBAND_FIELD_PATTERN.match(str(row[col]))
+        ]
     for col in proband_columns:
+        if not PROBAND_FIELD_PATTERN.match(str(row[col])):
+            continue
         col_raw = f"{col}%raw"
         proband_string = ""
         try:
+            sample_values = row[col].split(':')
             proband_format_dict = {}
-            for format in format_fields:
-                proband_format_dict[format] = row[col].split(':')[format_fields.index(format)] if format_fields.index(format) < len(row[col].split(':')) else '.'
+            for field, index in format_indexes.items():
+                proband_format_dict[field] = sample_values[index] if index < len(sample_values) else '.'
             #GT, AD, DP, GQ, PL = row[col].split(':', 4)
         except Exception as e: # In case of malformed entries
             print(f"Error occurred while processing column {col}: {e}")
@@ -654,14 +883,6 @@ def format_proband_fields(row):
         row[col_raw] = row[col]
         row[col] = proband_string
     return row
-
-def fix_missing_genes(row):
-    if row['Gene'] == '':
-        if row['SpliceAI'] != '':
-            row['Gene'] = row['SpliceAI'].split('|')[1]
-            return row
-    else:
-        return row
 
 '''This part is for HTML generation'''
 
@@ -1117,12 +1338,12 @@ def script_json(value):
 
 def numbered_html_paths(output_file, count):
     output_path = Path(output_file)
-    paths = [output_path]
-    paths.extend(
+    if count == 1:
+        return [output_path]
+    return [
         output_path.with_name(f"{output_path.stem}_part_{index:03d}{output_path.suffix}")
-        for index in range(2, count + 1)
-    )
-    return paths
+        for index in range(1, count + 1)
+    ]
 
 
 def generate_html_chunks(section_items, output_file, render_html, report_kind, max_bytes=MAX_HTML_FILE_SIZE_BYTES):
@@ -1295,7 +1516,7 @@ def generate_per_gene_html(section_items, output, per_family_output, max_bytes=M
         max_bytes,
     )
 
-def process_df(df):
+def process_df(df, proband_ids=None):
 
     ### THIS TOP PART IS FOR FORMATTING THE DATA ENTRIES
     # Strip version suffix from 'SWISSPROT'
@@ -1319,11 +1540,34 @@ def process_df(df):
         except Exception:
             pass  # Catch-all in case which_strand raises anything
 
-    for idx in df.index:
-        df.loc[idx] = fix_missing_genes(df.loc[idx])
+    missing_gene_mask = (
+        df['Gene'].eq('')
+        & df['SpliceAI'].ne('')
+    )
+    df.loc[missing_gene_mask, 'Gene'] = df.loc[missing_gene_mask, 'SpliceAI'].map(
+        lambda value: value.split('|')[1]
+    )
     df = df.apply(format_spliceai, axis=1)
-    df = df.apply(format_proband_fields, axis=1)
-    df = df.apply(make_hgvs_id, axis=1)
+    df = df.replace('None/None', './.', regex=True)
+    proband_columns = [
+        col for col in df.columns
+        if df[col].astype(str).str.match(PROBAND_FIELD_PATTERN).any()
+    ]
+    df = df.apply(format_proband_fields, axis=1, args=(proband_columns,))
+    if proband_ids is None:
+        proband_ids = set(globals().get('probands_list', []))
+    hgvs_proband_columns = [
+        col for col in df.columns
+        if (
+            str(col).endswith('%raw')
+            and str(col)[:-4] in proband_ids
+        ) or str(col) in proband_ids
+    ]
+    df = df.apply(
+        make_hgvs_id,
+        axis=1,
+        args=(proband_ids, hgvs_proband_columns),
+    )
 
     df = df[(df['Gene'] != '') & (df['Gene'].notnull()) & (df['Gene'] != pd.NA)]  # Drop rows where gene is missing, most of these will be noncanonical isoforms
     df['Consequence'] = df['Consequence'].str.replace('&', '<br>') # These fields are quite long if theres multiple CSQ annotations
@@ -1357,24 +1601,35 @@ def process_df(df):
 
 def main():
     ''' Parsing arguments and declaring global variables '''
-    parser = argparse.ArgumentParser(description="Process VCF files and generate HTML reports.")
-    parser.add_argument("--input", required=True, help="Path to the input VASE report Excel file")
-    parser.add_argument("--output", required=True, help="Name of the output HTML file")
+    global ped_file_df, probands_list, male_probands_list, go_enrichments_df
+    parser = argparse.ArgumentParser(description="Process VASE Excel reports and generate reports.")
+    parser.add_argument("--input", required=True, help="Comma-separated paths to input VASE report Excel files")
+    parser.add_argument("--output", help="Output prefix (defaults to each input filename)")
     parser.add_argument("--panel", required=False, action='store_true', default=None, help="Flag to ")
     parser.add_argument("--panel_path", required=False, default=None, help="Path to the gene panel list (optional)")
     parser.add_argument("--undiagnosed", required=False, help="Path to the undiagnosed family IDs list, same as the family IDs from the associated PED file (optional)")
     parser.add_argument("--go_scores", required=False, help="Path to GO enrichment scores TSV file (optional; see gitlab README)")
     parser.add_argument("--make_go_enrichments", metavar="INPUT_TSV", help="Generate GO enrichment scores from this gene/proband count TSV using the bundled GO data")
-    parser.add_argument("--ped", required=True, help="Path to corresponding PED file for input VASE report")
+    parser.add_argument("--ped", required=True, help="Comma-separated PED paths, in the same order as --input")
     args = parser.parse_args()
 
     if args.go_scores and args.make_go_enrichments:
         parser.error("--go_scores and --make_go_enrichments cannot be used together")
 
-    global ped_file_df, probands_list, male_probands_list, go_enrichments_df
-    ped_file_df = pd.read_csv(args.ped, sep='\t', header=None, names=['family_id', 'individual_id', 'father_id', 'mother_id', 'sex', 'affected'])
-    probands_list = ped_file_df[ped_file_df['affected'] == 2]['individual_id'].tolist()
-    male_probands_list = ped_file_df[(ped_file_df['affected'] == 2) & (ped_file_df['sex'] == 1)]['individual_id'].tolist()
+    try:
+        input_files = parse_path_list(args.input, "--input")
+        ped_files = parse_path_list(args.ped, "--ped")
+        output_names = build_output_names(input_files, args.output)
+    except ValueError as error:
+        parser.error(str(error))
+    if len(input_files) != len(ped_files):
+        parser.error(
+            f"--input has {len(input_files)} file(s), but --ped has {len(ped_files)}; "
+            "provide one PED file for each input in the same order"
+        )
+    intersection_filenames = [Path(input_file).name for input_file in input_files]
+    if len(intersection_filenames) != len(set(intersection_filenames)):
+        parser.error("Input files must have unique filenames to create n_isec_<filename> columns")
 
     if args.make_go_enrichments:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1395,13 +1650,6 @@ def main():
     elif args.go_scores:
         go_enrichments_df = pd.read_csv(args.go_scores, sep='\t')
 
-    input_file = args.input
-    output_name = args.output
-    if output_name.endswith('.html') or output_name.endswith('.xlsx'):
-        output_name = output_name[:-5]
-    output_file = output_name + '_report.html'
-    per_gene_sheets = output_name + '_per_gene.xlsx'
-    per_gene_html = output_name + '_per_gene.html'
     panel = args.panel
     panel_file = args.panel_path
     if args.undiagnosed:
@@ -1433,70 +1681,103 @@ def main():
         'TELO2', 'TMEM137', 'TCF4', 'TONSL', 'TOP3A', 'TRAIP', 'TRIO', 'TSEN54', 'TUBG1', 'TUBGCP6', 'VPS13B', 'WDR4', 
         'WDR62', 'WHSC1', 'XRCC1', 'XRCC4', 'ZNF335', 'TEDC1', 'KMD6A', 'PTPN11'
     ]
-        
 
+    prepared_reports = []
+    for input_file, ped_file, output_name in zip(input_files, ped_files, output_names):
+        ped_file_df = pd.read_csv(
+            ped_file,
+            sep='\t',
+            header=None,
+            names=['family_id', 'individual_id', 'father_id', 'mother_id', 'sex', 'affected'],
+        )
+        probands_list = ped_file_df[ped_file_df['affected'] == 2]['individual_id'].tolist()
+        male_probands_list = ped_file_df[
+            (ped_file_df['affected'] == 2) & (ped_file_df['sex'] == 1)
+        ]['individual_id'].tolist()
+        proband_ids = set(probands_list)
 
+        dfs = load_and_process_vase_report(input_file)
+        if dfs is None:
+            parser.error(f"Could not load input report: {input_file}")
 
-    ''' Main data processing and HTML generation '''
-    # Process the data
-    dfs = load_and_process_vase_report(input_file)
-    family_sections = []
+        if panel or panel_file:
+            for sheet_name, df in dfs.items():
+                dfs[sheet_name] = df[df['SYMBOL'].isin(gene_panel)]
 
-    # Filter DataFrames based on gene panel if provided
-    if panel or panel_file:
         for sheet_name, df in dfs.items():
-            filtered_df = df[df['SYMBOL'].isin(gene_panel)]
-            dfs[sheet_name] = filtered_df
+            dfs[sheet_name] = df.groupby(['chrom', 'pos', 'ref', 'alts'], as_index=False).agg(
+                lambda x: ','.join(sorted(set(x.dropna()))) if x.name == 'INHERITANCE' else (x.iloc[0] if x.notnull().any() else None)
+            )
+            dfs[sheet_name] = process_df(dfs[sheet_name], proband_ids)
 
-    # Merge duplicate rows (i.e. those picked up by multiple analyses)
-    for sheet_name, df in dfs.items():
-        dfs[sheet_name] = df.groupby(['chrom', 'pos', 'ref', 'alts'], as_index=False).agg(
-            lambda x: ','.join(sorted(set(x.dropna()))) if x.name == 'INHERITANCE' else (x.iloc[0] if x.notnull().any() else None)
+        prepared_reports.append({
+            'input_file': input_file,
+            'output_name': output_name,
+            'ped_file_df': ped_file_df,
+            'probands_list': probands_list,
+            'male_probands_list': male_probands_list,
+            'dfs': dfs,
+            'gene_variants': get_gene_variant_sets(dfs),
+        })
+
+    for report_index, report in enumerate(prepared_reports):
+        input_file = report['input_file']
+        output_name = report['output_name']
+        ped_file_df = report['ped_file_df']
+        probands_list = report['probands_list']
+        male_probands_list = report['male_probands_list']
+        proband_ids = set(probands_list)
+        dfs = report['dfs']
+        output_file = output_name + '_report.html'
+        per_gene_sheets = output_name + '_per_gene.xlsx'
+        per_gene_html = output_name + '_per_gene.html'
+        stats_file = output_name + '_stats.tsv'
+
+        comparison_variants = {
+            intersection_filenames[index]: other_report['gene_variants']
+            for index, other_report in enumerate(prepared_reports)
+            if index != report_index
+        }
+        intersection_counts = get_intersection_counts(
+            report['gene_variants'], comparison_variants
         )
 
-    # Generate one complete HTML section per family for size-aware report splitting.
-    for sheet_name, df in dfs.items():
-        dfs[sheet_name] = process_df(df)
-        table_section = generate_html_table_section(dfs[sheet_name], sheet_name)
-        family_sections.append((sheet_name, table_section))
+        family_sections = [
+            (sheet_name, generate_html_table_section(df, sheet_name))
+            for sheet_name, df in dfs.items()
+        ]
+        report_samples_by_family = get_report_samples_by_family(dfs, ped_file_df)
 
-    print("Generating HTML report...")
-    generate_html_report(family_sections, output_file, per_gene_html)
+        print(f"Generating HTML report for {input_file}...")
+        generate_html_report(family_sections, output_file, per_gene_html)
 
-    # Per-gene view data processing
-    print("Generating per-gene statistics spreadsheet...")
-    concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df = generate_per_gene_df(dfs, undiagnosed_ids, per_gene_sheets)
+        print(f"Generating per-gene statistics spreadsheet for {input_file}...")
+        concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df = generate_per_gene_df(
+            dfs, undiagnosed_ids, per_gene_sheets, intersection_counts
+        )
+        write_cohort_stats(ped_file_df, report_samples_by_family, concatenated_df, stats_file)
+        print(f"Cohort statistics saved to {stats_file}")
 
-    # Per-gene view HTML generation
-    print("Generating per-gene HTML report...")
-    gene_sections = []
-    if not concatenated_df.empty and 'Gene' in concatenated_df.columns:
-        for gene in concatenated_df['Gene'].dropna().unique():
-            if gene == '':
-                continue
-            gene_df = concatenated_df[concatenated_df['Gene'] == gene]
-            per_gene_df_line = per_gene_df[per_gene_df['Gene'] == gene]
-            if args.undiagnosed:
-                undiagnosed_per_gene_df_line = undiagnosed_per_gene_df[undiagnosed_per_gene_df['Gene'] == gene]
-            else:
-                undiagnosed_per_gene_df_line = None
-            table_section = generate_per_gene_html_table_section(
-                gene_df, per_gene_df_line, undiagnosed_per_gene_df_line, gene
-            )
-            gene_sections.append((gene, table_section))
+        print(f"Generating per-gene HTML report for {input_file}...")
+        gene_sections = []
+        if not concatenated_df.empty and 'Gene' in concatenated_df.columns:
+            for gene in concatenated_df['Gene'].dropna().unique():
+                if gene == '':
+                    continue
+                gene_df = concatenated_df[concatenated_df['Gene'] == gene]
+                per_gene_df_line = per_gene_df[per_gene_df['Gene'] == gene]
+                if args.undiagnosed:
+                    undiagnosed_per_gene_df_line = undiagnosed_per_gene_df[
+                        undiagnosed_per_gene_df['Gene'] == gene
+                    ]
+                else:
+                    undiagnosed_per_gene_df_line = None
+                table_section = generate_per_gene_html_table_section(
+                    gene_df, per_gene_df_line, undiagnosed_per_gene_df_line, gene
+                )
+                gene_sections.append((gene, table_section))
 
-    generate_per_gene_html(gene_sections, per_gene_html, output_file)
+        generate_per_gene_html(gene_sections, per_gene_html, output_file)
 
 if __name__ == "__main__":
     main()
-
-
-# AESTHETIC IMPROVEMENTS
-# - make the tables fit the screen (want no scroll bars if possible)
-# - make select proband look better
-# - figure out filtering dropdown overflow y issue (overflow visible & above next table)
-# - select proband dropdown should get hidden with collapsing sidebar
-    # n variants / gene length is useful (TTN has most variants) - Tajima's D seems to be used
-    # look into BeviMed
-    # become better versed with the literature overall
-    # andrew would love association tests in the per-variant view
