@@ -5,7 +5,7 @@ VASE UI is used to convert Excel variant reports produced by [VASE](https://gith
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports. 
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
 3. Per-gene statistics: Excel report on counts of variants in all covered genes. This allows quick searching of genes with recurrent variants, or known disease genes with relevant variants in undiagnosed probands.
-4. Cohort statistics: `<output-prefix>_stats.tsv` with proband and family structure counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled variant counts count each variant once per proband; recurrent variant counts include only variants found in more than one proband.
+4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled variant counts count each variant once per proband; recurrent variant counts include only variants found in more than one proband.
 
 The family and per-gene HTML reports are automatically split into numbered parts when needed to keep each file at or below 20 MB. Reports with no splitting use the original output filename; reports split into multiple parts use `_part_001`, `_part_002`, `_part_003`, and so on. Each part's selector lists every family or gene, and selecting one in another part opens the corresponding file. A single family or gene is kept intact even if it exceeds 20 MB; the generator prints a warning in that case.
 
@@ -26,22 +26,26 @@ This requires the conda command and installs a conda environment in the default 
 	cd vase ui
 	conda env create -f environment.yml
 	conda activate vase_ui
-	python process_multisample_sheet.py --input vase_report.xlsx --ped cohort.ped --output output.html 	# Replace with actual filenames
+	python process_multisample_sheet.py --input vase_report.xlsx --ped cohort.ped --output reports 	# Replace with actual filenames
 
 ### General usage
 
-	python process_multisample_sheet.py --input VASE_REPORT[,VASE_REPORT...] --ped PED[,PED...] [--output OUTPUT_PREFIX]
+	python process_multisample_sheet.py --input VASE_REPORT[,VASE_REPORT...] --ped PED[,PED...] [--output OUTPUT_DIR]
 		[--panel_path PANEL] [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV] [--undiagnosed UNDIAGNOSED_IDS]
 
 For multiple reports, provide comma-separated input and PED paths in matching order. Each report is processed with its corresponding PED file:
 
 	vase_ui --input file1.xlsx,file2.xlsx,file3.xlsx --ped file1.ped,file2.ped,file3.ped
 
-The output prefix is optional. Without it, each input filename is used as that report's prefix. When a prefix is supplied for multiple inputs, each input's filename stem is appended to it. Each per-gene spreadsheet also contains an `n_isec_<filename>` column for every other input file; the value is the number of unique variants in that gene shared with that file.
+`--output` is an optional directory for all generated files; it is created if needed. Output filenames are always based on the corresponding input file's stem. Without `--output`, files are written to the current working directory. Input files with duplicate stems cannot be used together because they would produce colliding output filenames. Each per-gene spreadsheet also contains an `n_isec_<filename>` column for every other input file; the value is the number of unique variants in that gene shared with that file.
 
 When using the Apptainer image, invoke the same command with:
 
 	apptainer exec vase_ui.sif vase_ui --help
+
+For outputs to persist outside the container, bind an existing writable host directory and pass a subdirectory within it to `--output`; the program creates that output directory:
+
+	apptainer exec --bind /host/output:/output vase_ui.sif vase_ui --input vase_report.xlsx --ped cohort.ped --output /output/reports
 
 ### Required Arguments
 
@@ -51,8 +55,8 @@ When using the Apptainer image, invoke the same command with:
 
 ### Optional Arguments
 
-		--output OUTPUT_PREFIX		Prefix for output files (defaults to each input filename;
-						for multiple inputs, each input filename stem is appended)
+		--output OUTPUT_DIR		Directory for output files (created if needed;
+						defaults to the current working directory)
 
 		--panel_path PANEL		Path to TXT file of genes to include in output files. 
 						One gene symbol (eg RNH2B or RNASEH2B) per line.

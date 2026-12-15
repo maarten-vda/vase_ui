@@ -214,21 +214,15 @@ def parse_path_list(value, argument_name):
     return paths
 
 
-def build_output_names(input_files, output_prefix=None):
-    output_names = []
-    for input_file in input_files:
-        if output_prefix:
-            prefix = output_prefix
-            if prefix.endswith(('.html', '.xlsx')):
-                prefix = prefix[:-5]
-            if len(input_files) > 1:
-                prefix = f"{prefix}_{Path(input_file).stem}"
-        else:
-            prefix = Path(input_file).stem
-        output_names.append(prefix)
+def build_output_names(input_files, output_directory=None):
+    output_directory = Path(output_directory) if output_directory else Path(".")
+    output_names = [
+        str(output_directory / Path(input_file).stem)
+        for input_file in input_files
+    ]
 
     if len(output_names) != len(set(output_names)):
-        raise ValueError("Input files produce duplicate output names; provide distinct input filenames or --output")
+        raise ValueError("Input files produce duplicate output names; ensure their filenames have distinct stems")
     return output_names
 
 
@@ -1604,7 +1598,7 @@ def main():
     global ped_file_df, probands_list, male_probands_list, go_enrichments_df
     parser = argparse.ArgumentParser(description="Process VASE Excel reports and generate reports.")
     parser.add_argument("--input", required=True, help="Comma-separated paths to input VASE report Excel files")
-    parser.add_argument("--output", help="Output prefix (defaults to each input filename)")
+    parser.add_argument("--output", metavar="OUTPUT_DIR", help="Directory for generated files (defaults to the current directory)")
     parser.add_argument("--panel", required=False, action='store_true', default=None, help="Flag to ")
     parser.add_argument("--panel_path", required=False, default=None, help="Path to the gene panel list (optional)")
     parser.add_argument("--undiagnosed", required=False, help="Path to the undiagnosed family IDs list, same as the family IDs from the associated PED file (optional)")
@@ -1627,6 +1621,8 @@ def main():
             f"--input has {len(input_files)} file(s), but --ped has {len(ped_files)}; "
             "provide one PED file for each input in the same order"
         )
+    if args.output:
+        Path(args.output).mkdir(parents=True, exist_ok=True)
     intersection_filenames = [Path(input_file).name for input_file in input_files]
     if len(intersection_filenames) != len(set(intersection_filenames)):
         parser.error("Input files must have unique filenames to create n_isec_<filename> columns")
