@@ -278,6 +278,7 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
     n_trios = 0
     n_doublets = 0
     n_singletons = 0
+    proband_parents = {}
     for _, proband in proband_rows.iterrows():
         family_samples = report_samples_by_family.get(str(proband['family_id']), set())
         has_father = (
@@ -289,6 +290,10 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
             not pd.isna(proband['mother_id'])
             and str(proband['mother_id']).strip() not in {'', '0', '.', 'nan', 'None'}
             and str(proband['mother_id']) in family_samples
+        )
+        proband_parents[str(proband['individual_id'])] = (
+            str(proband['father_id']) if has_father else None,
+            str(proband['mother_id']) if has_mother else None,
         )
         if has_father and has_mother:
             n_trios += 1
@@ -305,6 +310,7 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
     }
     gene_variant_probands = defaultdict(set)
     compound_het_variants = defaultdict(set)
+    denovo_variant_probands = defaultdict(set)
 
     if not variant_df.empty and {'chrom', 'pos', 'ref', 'alts', 'Gene', 'merged2'} <= set(variant_df.columns):
         for _, variant in variant_df.iterrows():
@@ -333,6 +339,23 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
 
                 variant_probands[variant_id].add(sample_id)
                 gene_variant_probands[(gene, variant_id)].add(sample_id)
+
+                parent_ids = proband_parents.get(sample_id, (None, None))
+                if all(parent_id is not None for parent_id in parent_ids):
+                    for parent_id in parent_ids:
+                        raw_parent_call = inheritance_dict.get(parent_id)
+                        if raw_parent_call is None:
+                            break
+                        parent_genotype = str(raw_parent_call).split(':', 1)[0]
+                        parent_alleles = re.split(r'[/|]', parent_genotype)
+                        if (
+                            not parent_alleles
+                            or any(allele in {'', '.'} for allele in parent_alleles)
+                            or any(allele != '0' for allele in parent_alleles)
+                        ):
+                            break
+                    else:
+                        denovo_variant_probands[variant_id].add(sample_id)
 
                 is_homozygous = len(alleles) == 2 and len(set(alleles)) == 1
                 is_heterozygous = len(alleles) == 2 and len(set(alleles)) > 1
@@ -380,6 +403,10 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
         len(set(variant_df['Gene'].dropna().astype(str)) - {''})
         if 'Gene' in variant_df.columns else 0
     )
+    n_unique_variants, n_scaled_variants = variant_count_and_scaled_count(variant_probands)
+    n_unique_denovo_variants, n_scaled_denovo_variants = variant_count_and_scaled_count(
+        denovo_variant_probands
+    )
 
     return [
         ('Number of probands', len(proband_ids)),
@@ -387,6 +414,10 @@ def calculate_cohort_stats(ped_file_df, report_samples_by_family, variant_df):
         ('Number of doublets', n_doublets),
         ('Number of singletons', n_singletons),
         ('Number of unique genes', n_unique_genes),
+        ('Number of unique variants', n_unique_variants),
+        ('Number of variants scaled by probands', n_scaled_variants),
+        ('Number of unique de novo variants', n_unique_denovo_variants),
+        ('Number of de novo variants scaled by probands', n_scaled_denovo_variants),
         ('Number of unique homozygous variants', n_unique_homozygous),
         ('Number of homozygous variants scaled by how many probands they are found in', n_scaled_homozygous),
         ('Number of unique heterozygous variants', n_unique_heterozygous),

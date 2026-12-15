@@ -61,6 +61,8 @@ class CohortStatsTests(unittest.TestCase):
         self.assertEqual(stats["Number of doublets"], 1)
         self.assertEqual(stats["Number of singletons"], 1)
         self.assertEqual(stats["Number of unique genes"], 4)
+        self.assertEqual(stats["Number of unique variants"], 5)
+        self.assertEqual(stats["Number of variants scaled by probands"], 7)
         self.assertEqual(stats["Number of unique homozygous variants"], 2)
         self.assertEqual(
             stats["Number of homozygous variants scaled by how many probands they are found in"],
@@ -74,6 +76,31 @@ class CohortStatsTests(unittest.TestCase):
         self.assertEqual(stats["Number of recurrent variants scaled by number of probands"], 4)
         self.assertEqual(stats["Number of genes with recurrent variants"], 2)
         self.assertEqual(stats["Number of compound heterozygous probands"], 1)
+
+    def test_counts_de_novo_variants_only_when_both_parents_are_reference(self):
+        variants = pd.DataFrame(
+            [
+                self.make_variant(
+                    "GENE1", 101,
+                    {"P1": "0/1", "D1": "0/0", "M1": "0/0", "P2": "0/1", "D2": "0/0"},
+                ),
+                self.make_variant(
+                    "GENE2", 102, {"P1": "0/1", "D1": "0/1", "M1": "0/0"}
+                ),
+                self.make_variant("GENE3", 103, {"P3": "0/1"}),
+            ]
+        )
+
+        stats = dict(
+            process_multisample_sheet.calculate_cohort_stats(
+                self.ped, self.report_samples, variants
+            )
+        )
+
+        self.assertEqual(stats["Number of unique variants"], 3)
+        self.assertEqual(stats["Number of variants scaled by probands"], 4)
+        self.assertEqual(stats["Number of unique de novo variants"], 1)
+        self.assertEqual(stats["Number of de novo variants scaled by probands"], 1)
 
     def test_report_sample_detection_uses_header_columns(self):
         sheets = {
