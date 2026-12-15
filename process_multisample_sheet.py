@@ -804,7 +804,10 @@ def make_hgvs_id(row, proband_ids=None, proband_columns=None):
 
 def format_spliceai(row):
     try:
-        if "|" in row["SpliceAI"]:
+        # Only process SpliceAI if the column exists
+        if "SpliceAI" not in row or pd.isna(row["SpliceAI"]) or row["SpliceAI"] == '':
+            return row
+        if "|" in str(row["SpliceAI"]):
             out_str  = ""
             _, _, DS_AG, DS_AL, DS_DG, DS_DL, rest = row["SpliceAI"].split('|', 6)
             scores = {'Acceptor Gain': DS_AG, 'Acceptor Loss': DS_AL, 'Donor Gain': DS_DG, 'Donor Loss': DS_DL}
@@ -1534,13 +1537,15 @@ def process_df(df, proband_ids=None):
         except Exception:
             pass  # Catch-all in case which_strand raises anything
 
-    missing_gene_mask = (
-        df['Gene'].eq('')
-        & df['SpliceAI'].ne('')
-    )
-    df.loc[missing_gene_mask, 'Gene'] = df.loc[missing_gene_mask, 'SpliceAI'].map(
-        lambda value: value.split('|')[1]
-    )
+    # Process 'SpliceAI' column for extracting Gene info from missing Gene rows
+    if 'SpliceAI' in df.columns:
+        missing_gene_mask = (
+            df['Gene'].eq('')
+            & df['SpliceAI'].ne('')
+        )
+        df.loc[missing_gene_mask, 'Gene'] = df.loc[missing_gene_mask, 'SpliceAI'].map(
+            lambda value: value.split('|')[1] if pd.notna(value) and '|' in str(value) else ''
+        )
     df = df.apply(format_spliceai, axis=1)
     df = df.replace('None/None', './.', regex=True)
     proband_columns = [
