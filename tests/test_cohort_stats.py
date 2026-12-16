@@ -102,6 +102,57 @@ class CohortStatsTests(unittest.TestCase):
         self.assertEqual(stats["Number of unique de novo variants"], 1)
         self.assertEqual(stats["Number of de novo variants scaled by probands"], 1)
 
+    def test_counts_phased_homozygous_and_haploid_hemizygous_calls(self):
+        ped = pd.DataFrame(
+            [
+                ["F1", "P1", "0", "0", 1, 2],
+                ["F2", "P2", "0", "0", 1, 2],
+            ],
+            columns=["family_id", "individual_id", "father_id", "mother_id", "sex", "affected"],
+        )
+        first_report = pd.DataFrame(
+            [
+                ["1", 101, "A", "C", "GENE1", "Homozygous", "1|1:20,10"],
+                ["X", 102, "G", "T", "XGENE", "Hemizygous", "1:0,10"],
+            ],
+            columns=["chrom", "pos", "ref", "alts", "Gene", "P1", "P1%raw"],
+        )
+        haploid_first_report = pd.DataFrame(
+            [["X", 103, "C", "T", "XGENE", "Hemizygous", "1:0,10"]],
+            columns=["chrom", "pos", "ref", "alts", "Gene", "P2", "P2%raw"],
+        )
+
+        with (
+            patch.object(process_multisample_sheet, "gene_dict", {"GENE1": "U1", "XGENE": "U2"}),
+            patch.object(
+                process_multisample_sheet,
+                "uniprot_db_dict",
+                {
+                    "U1": {"gene_name": "Gene 1", "length": 100},
+                    "U2": {"gene_name": "Gene X", "length": 100},
+                },
+            ),
+            patch.object(process_multisample_sheet, "x_genes", {"XGENE"}),
+            patch.object(process_multisample_sheet, "probands_list", ["P1", "P2"], create=True),
+            patch.object(process_multisample_sheet, "male_probands_list", ["P1", "P2"], create=True),
+        ):
+            concatenated, _, _, _ = process_multisample_sheet.concatenate_dfs(
+                {"F1": first_report, "F2": haploid_first_report}
+            )
+            stats = dict(
+                process_multisample_sheet.calculate_cohort_stats(
+                    ped, {"F1": {"P1"}, "F2": {"P2"}}, concatenated
+                )
+            )
+
+        self.assertEqual(stats["Number of unique homozygous variants"], 1)
+        self.assertEqual(
+            stats["Number of homozygous variants scaled by how many probands they are found in"],
+            1,
+        )
+        self.assertEqual(stats["Number of unique hemizygous variants"], 2)
+        self.assertEqual(stats["Number of hemizygous variants scaled by probands"], 2)
+
     def test_report_sample_detection_uses_header_columns(self):
         sheets = {
             "F1": pd.DataFrame(columns=["P1", "D1", "M1"]),
