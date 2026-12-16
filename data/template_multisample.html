@@ -333,23 +333,20 @@
 
         .header-cell {
             display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 8px;
+            align-items: center;
+            gap: 5px;
+            min-width: max-content;
             padding: 8px 10px;
         }
 
         .header-label {
-            min-width: 0;
-            word-break: break-word;
-            line-height: 1.2;
+            white-space: nowrap;
+            line-height: 1.25;
         }
 
-        .header-actions {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            flex-shrink: 0;
+        .header-cell .filter-btn {
+            margin-left: auto;
+            flex: none;
         }
 
         .header-tooltip-wrap {
@@ -1398,6 +1395,7 @@
         }
 
         function showHeaderTooltip(button) {
+            if (openFilterPopup) return;
             const wrapper = button.closest('.header-tooltip-wrap');
             if (!wrapper) return;
 
@@ -1458,12 +1456,14 @@
             const pageTopBelow = window.scrollY + rect.bottom + 8;
             const pageTopAbove = window.scrollY + rect.top - 8;
 
-            const spaceBelow = window.innerHeight - rect.bottom - margin;
-            const spaceAbove = rect.top - margin;
+            const spaceBelow = window.innerHeight - rect.bottom - margin - 8;
+            const spaceAbove = rect.top - margin - 8;
             const preferBelow = spaceBelow >= 260 || spaceBelow >= spaceAbove;
 
             popup.style.left = pageLeft + 'px';
-            popup.style.top = preferBelow ? pageTopBelow + 'px' : pageTopAbove + 'px';
+            const available = Math.max(0, preferBelow ? spaceBelow : spaceAbove);
+            popup.style.maxHeight = Math.min(available, 720, window.innerHeight * .78) + 'px';
+            popup.style.top = (preferBelow ? pageTopBelow : pageTopAbove - popup.offsetHeight) + 'px';
             popup.style.bottom = 'auto';
         }
 
@@ -1572,6 +1572,7 @@
         }
 
         function toggleFilter(button, columnIndex) {
+            closeActiveHeaderTooltip();
             const table = button.closest('table');
             const tableId = table.id;
 

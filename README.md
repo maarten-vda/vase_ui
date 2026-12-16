@@ -1,13 +1,49 @@
 # UI for VASE
 ___
 ## Introduction
-VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/david-a-parry/vase) to HTML reports for ease of clinical interpretation. Each input produces the following reports.
+VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/david-a-parry/vase) to HTML reports for ease of clinical interpretation. By default, each input produces the following reports and figures.
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports. 
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
 3. Per-gene statistics: Excel report on counts of variants in all covered genes. This allows quick searching of genes with recurrent variants, or known disease genes with relevant variants in undiagnosed probands.
 4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, total and de novo variant counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. De novo counts include variants carried by a proband whose two parents are present in the corresponding family sheet and have reference genotypes. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled variant counts count each variant once per proband; recurrent variant counts include only variants found in more than one proband.
-
 5. Genome-wide density figure in PDF, SVG and PNG for reports with valid variant coordinates.
+6. Read depth histogram in PDF, SVG and 600 dpi PNG when carrier depths are available.
+
+### Choosing plots and reports
+
+| Options | Outputs per input |
+| --- | --- |
+| `--plots none` | Reports only |
+| `--plots basic` (default) | Reports, genome density and read depth |
+| `--plots all` | Reports and the full figure collection |
+| `--no-reports` | Genome density and read depth only |
+| `--plots all --no-reports` | Full figure collection only |
+
+The CLI rejects `--no-reports --plots none`. Both the workbook and PED are required in all modes. Plotting uses the original workbook after optional panel filtering, including rows without gene annotations. Plots-only mode skips GO processing and report generation.
+
+To create just the full collection, run
+
+    python process_multisample_sheet.py --input cohort.xlsx --ped cohort.ped --output results --plots all --no-reports
+
+Basic mode writes figures beside the reports. Full mode places all available figures in `results/cohort_plots/`, with one PDF, editable SVG and 600 dpi PNG per figure and a combined `cohort_visualisations.pdf`. Plots that lack usable data are omitted.
+
+| Folder | Figures |
+| --- | --- |
+| `quality_control` | Carrier read depth, genotype quality, REF/ALT allele balance, depth versus balance, variant QUAL |
+| `variant_characteristics` | Genome density, variant type, transitions and transversions, signed indel length, zygosity, consequence, impact, VASE inheritance model and ClinVar significance |
+| `pathogenicity` | Available CADD PHRED, AlphaMissense, REVEL, SpliceAI, ESM1b, VARITY-R, SIFT, PolyPhen, LOEUF and pLI distributions and Spearman correlations |
+| `population_frequency` | gnomAD exome and genome frequency distributions on log scales with zero and missing counts shown separately |
+| `cohort_statistics` | Variants per proband, recurrence, top genes by distinct carrier count, inheritance by ranked proband and annotation completeness |
+
+Allele balance uses called ALT depth divided by REF plus called ALT depth for REF/ALT heterozygotes with usable AD. Proband ranks hide sample IDs. Each carrier call contributes once to the stacked plot, with overlapping VASE models grouped together. VASE models describe the search criteria and do not establish inheritance.
+
+Variant type and substitution plots count alternate alleles. Indel length is ALT length minus REF length. For categorical annotations, a variant contributes once to each distinct label across transcripts. Predictor plots use one value per variant, taking the minimum for SIFT, ESM1b and LOEUF and the maximum for the other scores. Gene constraint scores therefore describe the genes represented by reported variants, weighted by variant count. Correlations use raw score directions and require at least three shared variants and variation in both predictors. Completeness uses distinct variants as the denominator.
+
+### Reading the depth histogram
+
+The `<input-stem>_read_depth` figure counts one observation per affected PED sample and distinct variant (chromosome, position, reference and alternate alleles). It uses the sample's total `FORMAT/DP` whenever `GT` contains a called alternate allele. For example, two probands carrying the same variant contribute two depths, while a single `1/2` call contributes one. Reference-only calls and genotypes with no called alternate allele contribute nothing.
+
+The histogram uses the input sheets after optional gene panel filtering, before HTML annotation filtering. Duplicate transcript rows count once. The console reports carrier calls with missing or invalid DP separately. The dashed line marks the median.
 
 ### Reading the density figure
 
@@ -42,7 +78,7 @@ This requires the conda command and installs a conda environment in the default 
 ### General usage
 
 	python process_multisample_sheet.py --input VASE_REPORT[,VASE_REPORT...] --ped PED[,PED...] [--output OUTPUT_DIR]
-		[--panel_path PANEL] [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV] [--undiagnosed UNDIAGNOSED_IDS]
+		[--plots {none,basic,all}] [--no-reports] [--panel_path PANEL] [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV] [--undiagnosed UNDIAGNOSED_IDS]
 
 For multiple reports, provide comma-separated input and PED paths in matching order. Each report is processed with its corresponding PED file:
 
@@ -65,6 +101,9 @@ For outputs to persist outside the container, bind an existing writable host dir
 		--ped PED[,...]			Comma-separated PED paths in the same order as --input
 
 ### Optional Arguments
+
+		--plots {none,basic,all}	Select figure collection (default basic).
+		--no-reports			Skip HTML, Excel and TSV reports.
 
 		--output OUTPUT_DIR		Directory for output files (created if needed;
 						defaults to the current working directory)

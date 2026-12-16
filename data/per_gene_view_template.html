@@ -188,7 +188,7 @@
         th {
             background: linear-gradient(135deg, #34495e 0%, #2c3e50 100%);
             color: white;
-            padding: 8px;
+            padding: 0;
             text-align: left;
             font-weight: 600;
             position: sticky;
@@ -200,15 +200,12 @@
 
         /* Filter Button Styles */
         .filter-btn {
-            position: absolute;
-            right: 5px;
-            top: 50%;
-            transform: translateY(-50%);
+            padding: 0;
             background: rgba(255, 255, 255, 0.2);
             border: 1px solid rgba(255, 255, 255, 0.3);
             color: white;
-            width: 16px;
-            height: 16px;
+            width: 20px;
+            height: 20px;
             border-radius: 3px;
             cursor: pointer;
             font-size: 10px;
@@ -230,25 +227,12 @@
 
         /* Filter Dropdown */
         .filter-dropdown {
-            position: absolute;
-            top: 100%;
-            left: 0;
-            right: 0;
-            background: white;
-            border: 1px solid #ddd;
-            border-radius: 4px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            position: fixed;
             z-index: 5000;
-            display: none;
-            min-width: 300px;
-            max-width: 400px;
-            width: max-content;
-            transform: translateX(-50%);
-            left: 50%;
-        }
-
-        .filter-dropdown.show {
-            display: block;
+            font-size: 0.86rem;
+            width: min(380px, calc(100vw - 24px));
+            overflow: auto;
+            border: 1px solid #ddd;
         }
 
         .filter-header {
@@ -359,21 +343,6 @@
             border: 1px solid #ddd;
             border-radius: 3px;
             font-size: 12px;
-        }
-
-        /* Left-aligned for first few columns to prevent cutoff */
-        th:first-child .filter-dropdown,
-        th:nth-child(2) .filter-dropdown,
-        th:nth-child(3) .filter-dropdown {
-            left: 0;
-            transform: none;
-        }
-        th:nth-last-child(0) .filter-dropdown,
-        th:nth-last-child(1) .filter-dropdown,
-        th:nth-last-child(2) .filter-dropdown {
-            right: 0;
-            left: auto;
-            transform: none;
         }
 
         /* Modify width of first and second columns */
@@ -1112,23 +1081,20 @@
 
         .header-cell {
             display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 8px;
+            align-items: center;
+            gap: 5px;
+            min-width: max-content;
             padding: 8px 10px;
         }
 
         .header-label {
-            min-width: 0;
-            overflow-wrap: anywhere;
+            white-space: nowrap;
             line-height: 1.25;
         }
 
-        .header-actions {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            flex: 0 0 auto;
+        .header-cell .filter-btn {
+            margin-left: auto;
+            flex: none;
         }
 
         .header-tooltip-wrap {
@@ -1430,6 +1396,7 @@
         }
 
         function showHeaderTooltip(button) {
+            if (openFilterDropdown) return;
             const wrapper = button.closest('.header-tooltip-wrap');
             const panel = wrapper?.querySelector('.header-tooltip-panel');
             if (!wrapper || !panel) return;
@@ -1464,28 +1431,37 @@
             });
         }
 
+        let openFilterDropdown = null;
+
+        function closeFilterDropdown() {
+            openFilterDropdown?.remove();
+            openFilterDropdown = null;
+        }
+
         function toggleFilter(btn, columnIndex) {
-            
-            if (btn.closest('th').style.display === 'none') {
-                return; // Don't allow filtering on hidden columns
-            }
-            const dropdown = btn.nextElementSibling;
+            closeActiveHeaderTooltip();
             const table = btn.closest('table');
             const tableId = table.id;
-            
-            // Close other dropdowns
-            document.querySelectorAll('.filter-dropdown.show').forEach(d => {
-                if (d !== dropdown) d.classList.remove('show');
-            });
-            
-            if (dropdown.classList.contains('show')) {
-                dropdown.classList.remove('show');
-                return;
-            }
-            
-            // Show dropdown
-            dropdown.classList.add('show');
-            
+            const wasOpen = openFilterDropdown?.anchor === btn;
+            closeFilterDropdown();
+            if (wasOpen) return;
+
+            // Mount outside the scroll container so table clipping cannot hide the menu.
+            const dropdown = document.createElement('div');
+            dropdown.className = 'filter-dropdown';
+            dropdown.anchor = btn;
+            document.body.appendChild(dropdown);
+            openFilterDropdown = dropdown;
+            const rect = btn.getBoundingClientRect();
+            const below = window.innerHeight - rect.bottom - 20;
+            const above = rect.top - 20;
+            const showBelow = below >= 320 || below >= above;
+            dropdown.style.left = Math.max(12, Math.min(rect.right - dropdown.offsetWidth,
+                window.innerWidth - dropdown.offsetWidth - 12)) + 'px';
+            dropdown.style.maxHeight = Math.max(0, showBelow ? below : above) + 'px';
+            dropdown.style.top = showBelow ? rect.bottom + 8 + 'px' : 'auto';
+            dropdown.style.bottom = showBelow ? 'auto' : window.innerHeight - rect.top + 8 + 'px';
+
             // Initialize filter for this table if not exists
             if (!activeFilters[tableId]) {
                 activeFilters[tableId] = {};
@@ -1669,7 +1645,7 @@
                 currentFilter.values = new Set();
             }
             
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             populateFilterDropdown(dropdown, table, columnIndex, tableId);
             applyFilters(tableId);
         }
@@ -1679,7 +1655,7 @@
             const newFilter = createDefaultFilter(table, columnIndex);
             activeFilters[tableId][columnIndex].filters.push(newFilter);
             
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             populateFilterDropdown(dropdown, table, columnIndex, tableId);
             applyFilters(tableId);
         }
@@ -1708,7 +1684,7 @@
                 }
             });
             
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             populateFilterDropdown(dropdown, table, columnIndex, tableId);
             applyFilters(tableId);
         }
@@ -1719,7 +1695,7 @@
             activeFilters[tableId][columnIndex].filters.splice(filterIndex, 1);
             
             const table = document.getElementById(tableId);
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             populateFilterDropdown(dropdown, table, columnIndex, tableId);
             applyFilters(tableId);
         }
@@ -1762,7 +1738,7 @@
 
         function selectAllFilters(tableId, columnIndex, filterIndex) {
             const table = document.getElementById(tableId);
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             const filterItem = dropdown.querySelector(`[data-filter-index="${filterIndex}"]`);
             const options = filterItem.querySelectorAll('.filter-option');
             
@@ -1781,7 +1757,7 @@
 
         function clearAllFilters(tableId, columnIndex, filterIndex) {
             const table = document.getElementById(tableId);
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             const filterItem = dropdown.querySelector(`[data-filter-index="${filterIndex}"]`);
             const options = filterItem.querySelectorAll('.filter-option');
             
@@ -1800,7 +1776,7 @@
                 filters: [createDefaultFilter(table, columnIndex)]
             };
             
-            const dropdown = table.querySelector(`th:nth-child(${parseInt(columnIndex) + 1}) .filter-dropdown`);
+            const dropdown = openFilterDropdown;
             populateFilterDropdown(dropdown, table, columnIndex, tableId);
             applyFilters(tableId);
         }
@@ -1980,11 +1956,17 @@
 
         document.addEventListener('click', function(e) {
             if (!e.target.closest('.filter-btn') && !e.target.closest('.filter-dropdown')) {
-                document.querySelectorAll('.filter-dropdown.show').forEach(dropdown => {
-                    dropdown.classList.remove('show');
-                });
+                closeFilterDropdown();
             }
         });
+        window.addEventListener('resize', closeFilterDropdown);
+        window.addEventListener('scroll', event => {
+            if (!event.target.closest?.('.filter-dropdown')) closeFilterDropdown();
+        }, true);
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') closeFilterDropdown();
+        });
+
         function hideEmptyColumns() {
             // Get all tables in the document
             const tables = document.querySelectorAll('table');

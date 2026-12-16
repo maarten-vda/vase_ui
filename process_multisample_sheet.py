@@ -25,8 +25,8 @@ MAX_HTML_FILE_SIZE_BYTES = 20_000_000
 data_dir = Path(__file__).resolve().parent / "data"
 
 x_genes = ast.literal_eval((data_dir / "x_genes.txt").read_text())
-uniprot_db_dict = ast.literal_eval((data_dir / "hs_uniprot.json").read_text())
-gene_dict = ast.literal_eval((data_dir / "hs_gene_to_uniprot.json").read_text())
+uniprot_db_dict = None
+gene_dict = None
 
 ''' This part is for helper functions '''
 
@@ -565,8 +565,11 @@ def create_remaining_annotations_table(df, core_table, inheritance_table, vep_ta
     return df
 
 def concatenate_dfs(dfs):
-    global uniprot_db_dict
-    global gene_dict
+    global uniprot_db_dict, gene_dict
+    if uniprot_db_dict is None:
+        uniprot_db_dict = ast.literal_eval((data_dir / "hs_uniprot.json").read_text())
+    if gene_dict is None:
+        gene_dict = ast.literal_eval((data_dir / "hs_gene_to_uniprot.json").read_text())
     family_dfs = []
     for sheet_name, df in dfs.items(): # merge proband fields to get same dimensions and concatenate df
         if df.empty:
@@ -1062,13 +1065,11 @@ def dataframe_to_html_table(df):
             '<th>'
             '<div class="header-cell">'
             f'<span class="header-label">{escaped_column_name}</span>'
-            '<span class="header-actions">'
             '<span class="header-tooltip-wrap">'
             f'<button type="button" class="header-tooltip" aria-label="Tooltip for {escaped_column_name}">?</button>'
             f'<span class="header-tooltip-panel" role="tooltip">{tooltip_text}</span>'
             '</span>'
             f'<button type="button" class="filter-btn" onclick="toggleFilter(this, {i})" aria-label="Open filters for {escaped_column_name}">▾</button>'
-            '</span>'
             '</div>'
             '</th>\n'
         )
@@ -1773,20 +1774,128 @@ def draw_ideogram(bins, centromeres):
     return fig
 
 
-def plot_variant_ideogram(variant_df, output_prefix):
+def plot_frames(dfs):
+    """Normalize chromosome identifiers without copying wide annotation tables."""
+    frames = {}
+    for name, df in dfs.items():
+        if not df.empty:
+            frames[name] = df.copy(deep=False)
+            frames[name]['chrom'] = df['chrom'].map(normalize_chromosome)
+    return frames
+
+
+def proband_read_depths(dfs, proband_ids):
+    """Read sample FORMAT/DP before HTML formatting, once per carrier and variant."""
+    from cohort_plots import carrier_calls
+    frames = plot_frames(dfs)
+    calls = carrier_calls(frames, proband_ids, detailed=False)
+    depths = [c.depth for c in calls.values() if c.depth is not None]
+    return depths, len(calls) - len(depths)
+
+
+FIGURE_STYLE = {'font.family': 'DejaVu Sans', 'font.size': 8, 'text.color': '#203344',
+                'svg.fonttype': 'none', 'pdf.fonttype': 42}
+
+
+def save_figure(fig, prefix, pdf=None):
+    if pdf is not None:
+        pdf.savefig(fig, dpi=600)
+    for extension in ('svg', 'pdf', 'png'):
+        fig.savefig(f"{prefix}.{extension}", dpi=600)
+
+
+def plot_read_depths(depths, output_prefix, pdf=None):
+    """Plot total read depth for alternate-carrying proband calls."""
+    import matplotlib as mpl
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator, StrMethodFormatter
+
+    if not depths:
+        return
+    with mpl.rc_context(FIGURE_STYLE):
+        ink = '#203344'
+        fig = Figure(figsize=(150 / 25.4, 3.65), facecolor='white')
+        fig.text(.055, .91, 'Read depth in probands carrying an alternate allele',
+                 weight='bold', fontsize=11)
+        median = np.median(depths)
+        q1, q3 = np.percentile(depths, [25, 75])
+        fig.text(.055, .845, f'{len(depths):,} proband–variant calls     ·     '
+                 f'Median {median:,.1f}×     ·     Interquartile range {q1:,.1f}–{q3:,.1f}×')
+        ax = fig.add_axes([.145, .165, .815, .605])
+        # Integer bin edges keep equal depths together and bound rendering work.
+        maximum = max(depths)
+        width = maximum // 60 + 1
+        edges = np.arange(0, maximum + width + 1, width) - .5
+        ax.hist(depths, bins=edges, color='#126b7b', edgecolor='white', linewidth=.35)
+        ax.axvline(median, color='#b43716', lw=1.4, ls='--', label='Median')
+        ax.legend(frameon=False, loc='lower right', bbox_to_anchor=(1, 1),
+                  borderaxespad=0, borderpad=.25)
+        ax.set_xlim(edges[0], edges[-1])
+        ax.set_xlabel('Read depth (×)', color=ink)
+        ax.set_ylabel('Proband–variant calls', color=ink)
+        ax.set_axisbelow(True)
+        ax.grid(axis='y', color='#dce5eb', linewidth=.6)
+        ax.spines[['top', 'right']].set_visible(False)
+        ax.spines[['bottom', 'left']].set_color('#8194a2')
+        ax.tick_params(colors=ink)
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+            axis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
+        save_figure(fig, f'{output_prefix}_read_depth', pdf)
+
+
+def plot_variant_ideogram(variant_df, output_prefix, pdf=None):
     """Export a double-column GRCh38 density figure."""
     import matplotlib as mpl
 
     bins, skipped = variant_density(variant_df)
     total = int(sum(values.sum() for values in bins.values()))
     if total:
-        with mpl.rc_context({'font.family': 'DejaVu Sans', 'font.size': 8,
-                             'text.color': '#203344', 'svg.fonttype': 'none',
-                             'pdf.fonttype': 42}):
+        with mpl.rc_context(FIGURE_STYLE):
             fig = draw_ideogram(bins, load_centromeres())
-            for extension in ('svg', 'pdf', 'png'):
-                fig.savefig(f"{output_prefix}_ideogram.{extension}", dpi=600)
+            save_figure(fig, f"{output_prefix}_ideogram", pdf)
     return {'plotted': total, 'skipped': skipped}
+
+
+def generate_plots(dfs, probands, output_name, mode):
+    from contextlib import nullcontext
+    import matplotlib as mpl
+    from matplotlib.backends.backend_pdf import PdfPages
+    from cohort_plots import CATEGORIES, QC, CHAR, VARIANT, additional_figures, carrier_calls
+
+    frames = plot_frames(dfs)
+    if not frames:
+        print(f"No variants available for {output_name}")
+        return
+    all_plots = mode == 'all'
+    calls = carrier_calls(frames, probands, detailed=all_plots)
+    depths = [c.depth for c in calls.values() if c.depth is not None]
+    print(f"Read depth: {len(depths)} alternate-carrying proband calls with DP, "
+          f"{len(calls) - len(depths)} without usable DP")
+    variants = pd.concat([df[VARIANT] for df in frames.values()], ignore_index=True)
+    depth_prefix = location_prefix = output_name
+    book = nullcontext()
+    if all_plots:
+        root = Path(f'{output_name}_plots')
+        for subdir in CATEGORIES:
+            (root / subdir).mkdir(parents=True, exist_ok=True)
+        depth_prefix = root / QC / Path(output_name).name
+        location_prefix = root / CHAR / Path(output_name).name
+        book = PdfPages(root / f'{Path(output_name).name}_visualisations.pdf')
+    with mpl.rc_context(FIGURE_STYLE), book as pdf:
+        result = plot_variant_ideogram(variants, location_prefix, pdf)
+        duplicates = len(variants) - result['plotted'] - result['skipped']
+        print(f"Ideogram: {len(variants)} rows, {result['plotted']} unique variants, "
+              f"{duplicates} duplicate rows, {result['skipped']} skipped")
+        if depths:
+            plot_read_depths(depths, depth_prefix, pdf)
+        else:
+            print("No read depth histogram generated for this report.")
+        if all_plots:
+            for folder, name, fig in additional_figures(frames, calls, probands):
+                if fig is not None:
+                    save_figure(fig, root / folder / name, pdf)
+            print(f"Generated {pdf.get_pagecount()} figures in {root}")
 
 
 def main():
@@ -1801,7 +1910,13 @@ def main():
     parser.add_argument("--go_scores", required=False, help="Path to GO enrichment scores TSV file (optional; see gitlab README)")
     parser.add_argument("--make_go_enrichments", metavar="INPUT_TSV", help="Generate GO enrichment scores from this gene/proband count TSV using the bundled GO data")
     parser.add_argument("--ped", required=True, help="Comma-separated PED paths, in the same order as --input")
+    parser.add_argument("--plots", choices=("none", "basic", "all"), default="basic",
+                        help="none disables figures, basic draws density and read depth (default), all adds cohort figures and a combined PDF")
+    parser.add_argument("--no-reports", action="store_true",
+                        help="Generate figures only, skipping HTML, Excel and TSV reports")
     args = parser.parse_args()
+    if args.no_reports and args.plots == "none":
+        parser.error("--no-reports and --plots none are mutually exclusive")
 
     if args.go_scores and args.make_go_enrichments:
         parser.error("--go_scores and --make_go_enrichments cannot be used together")
@@ -1823,7 +1938,7 @@ def main():
     if len(intersection_filenames) != len(set(intersection_filenames)):
         parser.error("Input files must have unique filenames to create n_isec_<filename> columns")
 
-    if args.make_go_enrichments:
+    if not args.no_reports and args.make_go_enrichments:
         with tempfile.TemporaryDirectory() as temp_dir:
             go_scores_path = Path(temp_dir) / "go_scores.tsv"
             make_go_script = Path(__file__).resolve().with_name("make_go_enrichments.py")
@@ -1839,12 +1954,12 @@ def main():
                 check=True,
             )
             go_enrichments_df = pd.read_csv(go_scores_path, sep='\t')
-    elif args.go_scores:
+    elif not args.no_reports and args.go_scores:
         go_enrichments_df = pd.read_csv(args.go_scores, sep='\t')
 
     panel = args.panel
     panel_file = args.panel_path
-    if args.undiagnosed:
+    if not args.no_reports and args.undiagnosed:
         with open(args.undiagnosed, 'r') as f:
             undiagnosed_ids = [line.strip() for line in f if line.strip()]
     else:
@@ -1880,6 +1995,7 @@ def main():
             ped_file,
             sep='\t',
             header=None,
+            dtype={'individual_id': str},
             names=['family_id', 'individual_id', 'father_id', 'mother_id', 'sex', 'affected'],
         )
         probands_list = ped_file_df[ped_file_df['affected'] == 2]['individual_id'].tolist()
@@ -1895,6 +2011,11 @@ def main():
         if panel or panel_file:
             for sheet_name, df in dfs.items():
                 dfs[sheet_name] = df[df['SYMBOL'].isin(gene_panel)]
+
+        if args.plots != 'none':
+            generate_plots(dfs, proband_ids, output_name, args.plots)
+        if args.no_reports:
+            continue
 
         for sheet_name, df in dfs.items():
             dfs[sheet_name] = df.groupby(['chrom', 'pos', 'ref', 'alts'], as_index=False).agg(
@@ -1947,14 +2068,6 @@ def main():
         concatenated_df, per_gene_df, concatenated_undiagnosed_df, undiagnosed_per_gene_df = generate_per_gene_df(
             dfs, undiagnosed_ids, per_gene_sheets, intersection_counts
         )
-        
-        # Generate chromosome ideogram with variant positions
-        if not concatenated_df.empty:
-            print(f"Generating chromosome ideogram for {input_file}...")
-            result = plot_variant_ideogram(concatenated_df, output_name)
-            duplicates = len(concatenated_df) - result['plotted'] - result['skipped']
-            print(f"Ideogram: {len(concatenated_df)} rows, {result['plotted']} unique variants, "
-                  f"{duplicates} duplicate rows, {result['skipped']} skipped")
         
         write_cohort_stats(ped_file_df, report_samples_by_family, concatenated_df, stats_file)
         print(f"Cohort statistics saved to {stats_file}")
