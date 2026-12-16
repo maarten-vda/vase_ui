@@ -14,10 +14,6 @@ import os
 import html
 import tempfile
 from urllib.parse import quote, quote_plus
-import matplotlib
-matplotlib.use('Agg')  # Non-interactive backend for saving files
-import matplotlib.pyplot as plt
-
 warnings.simplefilter(action='ignore', category=FutureWarning)
 warnings.simplefilter(action='ignore', category=pd.errors.SettingWithCopyWarning)
 
@@ -501,7 +497,10 @@ def create_vep_scores_table(df, essential_columns):
             df.loc[:, col] = df[col].apply(process_entry)
         except KeyError:
             continue
-    df.loc[:, 'CADD_PHRED_score'] = df['CADD_PHRED_score'].round(2) if 'CADD_PHRED_score' in df.columns else None
+    if 'CADD_PHRED_score' in df:
+        scores = df['CADD_PHRED_score']
+        numeric = pd.to_numeric(scores, errors='coerce')
+        df['CADD_PHRED_score'] = numeric.round(2).where(numeric.notna(), scores)
 
     return df[available_columns].fillna('')
 
@@ -573,14 +572,10 @@ def concatenate_dfs(dfs):
         if df.empty:
             continue
         #merge the proband fields
-        raw_columns = [] 
-        interpretable_columns = []
-
-        # Check each column's value in the first row against the pattern
-        for col in df.columns:
-            if PROBAND_FIELD_PATTERN.match(str(df.iloc[0][col])):
-                interpretable_columns.append(str(col).split('%')[0])
-                raw_columns.append(str(col))
+        # Formatting already paired each sample with its %raw genotype column.
+        # A first-row genotype may be phased, haploid or missing.
+        raw_columns = [col for col in df if str(col).endswith('%raw') and col[:-4] in df]
+        interpretable_columns = [col[:-4] for col in raw_columns]
 
         ### What this block does is merge all proband fields into two columns, merged2 which contains raw PROBAND fields and merged_proband_columns which is the display output
         column_positions = {column: index for index, column in enumerate(df.columns)}
@@ -1631,250 +1626,167 @@ def process_df(df, proband_ids=None):
     df = df[[col for col in df.columns if col not in column_blacklist]]
 
     return df
-def plot_variant_ideogram(variant_df, output_prefix):
-    """Plot human chromosomes with centromeres and variant positions marked."""
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Patch
-    import warnings
 
-    # GRCh38 lengths
-    CHR_LENGTHS = {
-        1: 248956422, 2: 242193529, 3: 198295559, 4: 190214555,
-        5: 181538259, 6: 170805979, 7: 159345973, 8: 145138636,
-        9: 138394717, 10: 133797422, 11: 135086622, 12: 133275309,
-        13: 114364328, 14: 107043718, 15: 101991189, 16: 90338345,
-        17: 83257441, 18: 80373285, 19: 58617616, 20: 64444167,
-        21: 46709983, 22: 50818468, 'X': 156040895, 'Y': 57227415, 'MT': 16569
-    }
 
-    PRIMARY_CHROMS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
-                      '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', 'X', 'Y']
+# GRCh38 primary chromosomes in display order, lengths in base pairs.
+GRCH38_LENGTHS = {
+    '1': 248956422, '2': 242193529, '3': 198295559, '4': 190214555,
+    '5': 181538259, '6': 170805979, '7': 159345973, '8': 145138636,
+    '9': 138394717, '10': 133797422, '11': 135086622, '12': 133275309,
+    '13': 114364328, '14': 107043718, '15': 101991189, '16': 90338345,
+    '17': 83257441, '18': 80373285, '19': 58617616, '20': 64444167,
+    '21': 46709983, '22': 50818468, 'X': 156040895, 'Y': 57227415, 'MT': 16569,
+}
 
-    def normalize_chrom(chrom):
-        if pd.isna(chrom) or str(chrom).strip() == '':
-            return None
-        chrom_str = str(chrom).strip()
-        if chrom_str.lower().startswith('chr'):
-            chrom_str = chrom_str[3:]
-        if chrom_str.upper() in ('M', 'MT'):
-            return 'MT'
-        if chrom_str.upper() == 'X':
-            return 'X'
-        if chrom_str.upper() == 'Y':
-            return 'Y'
-        try:
-            num = float(chrom_str)
-            if num.is_integer():
-                return str(int(num))
-        except (ValueError, TypeError):
-            pass
-        return chrom_str
 
-    def parse_centromeres(centromere_path):
-        if not centromere_path.exists():
-            warnings.warn(f"Centromere file {centromere_path} not found")
-            return {}
-        
-        centromeres = {}
-        try:
-            with open(centromere_path, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith('track') or line.startswith('#'):
-                        continue
-                    
-                    parts = line.split('\t')
-                    chr_col_idx = None
-                    for i, part in enumerate(parts):
-                        if str(part).lower().startswith('chr'):
-                            chr_col_idx = i
-                            break
-                    
-                    if chr_col_idx is None:
-                        continue
-                    
-                    chrom_raw = parts[chr_col_idx]
-                    norm_chrom = normalize_chrom(chrom_raw)
-                    if norm_chrom is None or norm_chrom not in PRIMARY_CHROMS:
-                        continue
-                    
-                    try:
-                        start = int(float(parts[chr_col_idx + 1]))
-                        end = int(float(parts[chr_col_idx + 2]))
-                    except (IndexError, ValueError):
-                        continue
-                    
-                    if norm_chrom not in centromeres:
-                        centromeres[norm_chrom] = (start, end)
-                    else:
-                        curr_start, curr_end = centromeres[norm_chrom]
-                        centromeres[norm_chrom] = (min(curr_start, start), max(curr_end, end))
-        except Exception as e:
-            warnings.warn(f"Error reading centromere file {centromere_path}: {e}")
-        
-        return centromeres
+def normalize_chromosome(value):
+    chrom = str(value).strip().upper().removeprefix('CHR')
+    if chrom == 'M':
+        return 'MT'
+    if re.fullmatch(r'0*\d{1,2}(?:\.0+)?', chrom):
+        return str(int(chrom.split('.')[0]))
+    return chrom
 
-    if 'chrom' not in variant_df.columns or 'pos' not in variant_df.columns:
-        warnings.warn("Variant DataFrame missing required columns")
-        return {'plotted': 0, 'skipped': 0}
 
-    data_dir = Path(__file__).resolve().parent / "data"
-    centromere_path = None
-    # Try multiple possible filenames for centromere data
-    for fname in ["centromeres.bed", "ucsc_centromeres.sorted.bed"]:
-        candidate = data_dir / fname
-        if candidate.exists():
-            centromere_path = candidate
+def load_centromeres():
+    """Combine UCSC BED fragments into one interval per nuclear chromosome."""
+    intervals = {}
+    for filename in ('centromeres.bed', 'ucsc_centromeres.sorted.bed'):
+        path = data_dir / filename
+        if not path.is_file():
+            continue
+        with path.open() as bed:
+            for line in bed:
+                fields = line.split()
+                if len(fields) < 3:
+                    continue
+                chrom = normalize_chromosome(fields[0])
+                if chrom not in GRCH38_LENGTHS or chrom == 'MT':
+                    continue
+                try:
+                    start, end = map(int, fields[1:3])
+                except ValueError:
+                    continue
+                if 0 <= start < end <= GRCH38_LENGTHS[chrom]:
+                    left, right = intervals.get(chrom, (start, end))
+                    intervals[chrom] = min(left, start), max(right, end)
+        if intervals:
             break
-    if centromere_path is None:
-        warnings.warn("Centromere file not found")
-        centromeres = {}
-    else:
-        centromeres = parse_centromeres(centromere_path)
+    if len(intervals) != len(GRCH38_LENGTHS) - 1:
+        warnings.warn("Missing GRCh38 centromere data for some or all chromosomes")
+    return intervals
 
-    variant_counts = defaultdict(int)
-    skipped_count = 0
-    plot_y_positions = {}
 
-    for _, row in variant_df.iterrows():
-        chrom_raw = row.get('chrom', '')
-        pos_raw = row.get('pos', '')
-        ref_raw = row.get('ref', '')
-        alts_raw = row.get('alts', '')
+BIN_BP = 1_000_000
 
-        chrom_norm = normalize_chrom(chrom_raw)
-        if chrom_norm is None or chrom_norm == '':
-            skipped_count += 1
+
+def variant_density(variant_df):
+    """Bin unique report variants using 1-based, inclusive GRCh38 coordinates."""
+    bins = {chrom: np.zeros((length + BIN_BP - 1) // BIN_BP, dtype=int)
+            for chrom, length in GRCH38_LENGTHS.items()}
+    seen = set()
+    skip_reasons = defaultdict(int)
+    columns = variant_df.reindex(columns=['chrom', 'pos', 'ref', 'alts'])
+    for chrom, pos, ref, alts in columns.itertuples(index=False, name=None):
+        if pd.isna(chrom) or not str(chrom).strip():
+            skip_reasons['missing chromosome'] += 1
             continue
-
-        if chrom_norm not in CHR_LENGTHS:
-            warnings.warn(f"Unknown chromosome '{chrom_raw}'; skipping variant")
-            skipped_count += 1
+        chrom = normalize_chromosome(chrom)
+        if chrom not in GRCH38_LENGTHS:
+            skip_reasons['unsupported chromosome or contig'] += 1
             continue
-
         try:
-            pos = int(float(pos_raw))
-        except (ValueError, TypeError):
-            warnings.warn(f"Bad position for chromosome {chrom_raw}; skipping variant")
-            skipped_count += 1
+            pos = float(pos)
+        except (TypeError, ValueError, OverflowError):
+            pos = np.nan
+        if not pos.is_integer():
+            skip_reasons['missing or non-integer position'] += 1
             continue
-
-        if pos < 0 or pos > CHR_LENGTHS[chrom_norm]:
-            warnings.warn(f"Position {pos} beyond end for {chrom_raw}; skipping")
-            skipped_count += 1
+        if not 1 <= pos <= GRCH38_LENGTHS[chrom]:
+            skip_reasons['position outside GRCh38 chromosome bounds'] += 1
             continue
-
-        ref_str = str(ref_raw) if pd.notna(ref_raw) else ''
-        alts_str = ','.join(str(a).strip() for a in str(alts_raw).split(',') 
-                           if pd.notna(a) and str(a).strip())
-        
-        variant_key = (chrom_norm, pos, ref_str, alts_str)
-        variant_counts[variant_key] += 1
-
-    plotted_variants = []
-    for key, count in variant_counts.items():
-        chrom_norm, pos, ref_str, alts_str = key
-        plotted_variants.append((chrom_norm, pos, ref_str, alts_str, count))
-
-    total_plotted = len(plotted_variants)
-
-    # Create plot
-    fig, ax = plt.subplots(figsize=(10, 12))
-
-    chr_width = 0.35
-    gap = 0.4
-    chrom_order = list(range(1, 23)) + ['X', 'Y', 'MT']
-    x_positions = {}
-
-    for i, chrom_norm in enumerate(chrom_order):
-        x = 1 + i * (chr_width + gap)
-        x_positions[chrom_norm] = x
-        
-        length = CHR_LENGTHS[chrom_norm]
-        
-        if chrom_norm == 'MT':
-            plot_height = 0.6
-        else:
-            plot_height = min(7.5, max(0.6, length / (CHR_LENGTHS[1] / 7.5)))
-
-        y_bottom = (8 - plot_height) / 2
-        plot_y_positions[chrom_norm] = y_bottom + plot_height
-        
-        has_centromere = chrom_norm in centromeres
-        
-        if has_centromere:
-            cen_start, cen_end = centromeres[chrom_norm]
-            cen_frac_s = cen_start / CHR_LENGTHS[chrom_norm]
-            cen_frac_e = cen_end / CHR_LENGTHS[chrom_norm]
-            cen_y_top = y_bottom + plot_height * (1 - cen_frac_s)
-            cen_y_bot = y_bottom + plot_height * (1 - cen_frac_e)
-            
-            ax.fill([x - chr_width/2, x - chr_width/2, x + chr_width/2, x + chr_width/2],
-                    [y_bottom + plot_height, cen_y_top, cen_y_top, y_bottom + plot_height],
-                    color='lightgray', alpha=0.8)
-            ax.fill([x - chr_width/2, x - chr_width/2, x + chr_width/2, x + chr_width/2],
-                    [cen_y_bot, y_bottom, y_bottom, cen_y_bot],
-                    color='lightgray', alpha=0.8)
-            ax.fill([x - chr_width/2, x - chr_width/2, x + chr_width/2, x + chr_width/2],
-                    [cen_y_top, cen_y_bot, cen_y_bot, cen_y_top],
-                    color='darkgray', alpha=0.95)
-            ax.fill([x - chr_width/4, x + chr_width/4],
-                    [cen_y_top - 0.03, cen_y_top - 0.03],
-                    'darkgray', alpha=0.95)
-        else:
-            rect = plt.Rectangle((x - chr_width/2, y_bottom), chr_width, plot_height,
-                                fill=True, color='lightgray', alpha=0.8)
-            ax.add_patch(rect)
-
-    for chrom_norm, pos, ref_str, alts_str, count in plotted_variants:
-        x = x_positions[chrom_norm]
-        length = CHR_LENGTHS[chrom_norm]
-        frac_pos = pos / length
-        
-        if count == 1:
-            color = 'steelblue'
-        elif count == 2:
-            color = 'darkorange'
-        else:
-            color = 'crimson'
-        
-        has_cen = chrom_norm in centromeres
-        
-        if has_cen:
-            y_tick_top = (plot_y_positions[chrom_norm]) * 0.95 + plot_height * (1 - frac_pos)
-            y_tick_bot = y_bottom + plot_height * (1 - frac_pos)
-            ax.plot([x, x], [y_tick_top, y_tick_bot], color=color, linewidth=2)
-        else:
-            y_tick = plot_y_positions[chrom_norm] * 0.95 + plot_height * (1 - frac_pos)
-            ax.axhline(y=y_tick, xmin=x_positions.get(chrom_norm, 1)/8.5,
-                       xmax=(x_positions.get(chrom_norm, 1)+chr_width)/8.5,
-                       color=color, linewidth=2)
-
-    legend_elements = [
-        Patch(facecolor='darkgray', alpha=0.95, label='Centromere'),
-        Patch(facecolor='steelblue', label='1 variant'),
-        Patch(facecolor='darkorange', label='2 variants'),
-        Patch(facecolor='crimson', label='3+ variants')
-    ]
-    ax.legend(handles=legend_elements, loc='upper right')
-
-    ax.set_title(f"HG38 Ideogram - {total_plotted} variants plotted")
-    ax.set_xticks([])
-    ax.set_xlim(0.5, 8.5)
-    ax.set_ylim(0, 8)
-
-    plt.tight_layout()
-
-    png_path = f"{output_prefix}_ideogram.png"
-    svg_path = f"{output_prefix}_ideogram.svg"
-    fig.savefig(png_path, dpi=300, bbox_inches='tight')
-    fig.savefig(svg_path, bbox_inches='tight')
-
-    return {'plotted': total_plotted, 'skipped': skipped_count}
+        ref = '' if pd.isna(ref) else str(ref).strip()
+        alts = '' if pd.isna(alts) else ','.join(a.strip() for a in str(alts).split(','))
+        key = (chrom, int(pos), ref, alts)
+        if key not in seen:
+            seen.add(key)
+            bins[chrom][(int(pos) - 1) // BIN_BP] += 1
+    skipped = sum(skip_reasons.values())
+    if skipped:
+        reasons = ', '.join(f'{reason}={count}' for reason, count in skip_reasons.items())
+        warnings.warn(f"Skipped {skipped} ideogram rows ({reasons})", stacklevel=2)
+    return bins, skipped
 
 
+def draw_ideogram(bins, centromeres):
+    from matplotlib.colors import LinearSegmentedColormap, PowerNorm
+    from matplotlib.figure import Figure
+    from matplotlib.cm import ScalarMappable
+
+    ink = '#203344'
+    nuclear = [chrom for chrom in bins if chrom != 'MT']
+    total = sum(values.sum() for values in bins.values())
+    peak = max(1, max(values.max() for chrom, values in bins.items() if chrom != 'MT'))
+    # A square-root scale preserves differences among sparse bins even with hotspots.
+    norm = PowerNorm(gamma=.5, vmin=0, vmax=peak)
+    cmap = LinearSegmentedColormap.from_list(
+        'density', ['#edf0f3', '#ffcd85', '#f58045', '#c33253', '#77215d', '#271343'])
+    fig = Figure(figsize=(180 / 25.4, 6.25), facecolor='white')
+    fig.text(.035, .95, 'Genome-wide variant density', fontsize=12, weight='bold')
+    summary = f'GRCh38   ·   {total:,} unique variant{"s" if total != 1 else ""}'
+    if bins['MT'][0]:
+        summary += f"   ·   {bins['MT'][0]:,} MT (count only)"
+    fig.text(.035, .91, summary, fontsize=8)
+
+    bar_ax = fig.add_axes([.57, .93, .38, .021])
+    ticks = np.unique(np.round(np.linspace(0, np.sqrt(peak), 6) ** 2).astype(int))
+    bar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=bar_ax,
+                       orientation='horizontal', ticks=ticks)
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(length=2, pad=2, colors=ink)
+    bar.ax.set_title('Unique variants per 1 Mb window', fontsize=8, loc='left', pad=5)
+
+    ax = fig.add_axes([.095, .079, .815, .752])
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, pad=5, colors=ink)
+    ax.set_axisbelow(True)
+    ax.grid(axis='x', color='#d9e1e6', linewidth=.5)
+    ax.set(xlim=(0, 250), ylim=(len(nuclear) - .5, -.5))
+    ax.set_xticks(range(0, 251, 25))
+    ax.set_yticks(range(len(nuclear)), nuclear)
+    ax.text(-.025, 1.023, 'Chr', transform=ax.transAxes, ha='right', weight='bold')
+    ax.text(0, 1.023, 'Position (Mb)', transform=ax.transAxes, weight='bold')
+    ax.text(1.065, 1.023, 'Variants', transform=ax.transAxes, ha='right', weight='bold')
+    if centromeres:
+        ax.text(.49, 1.023, '▼  Centromere', transform=ax.transAxes)
+    for y, chrom in enumerate(nuclear):
+        counts = bins[chrom]
+        edges = np.arange(len(counts) + 1, dtype=float)
+        edges[-1] = GRCH38_LENGTHS[chrom] / BIN_BP
+        ax.pcolormesh(edges, [y - .30, y + .30], counts[None, :], cmap=cmap, norm=norm)
+        if chrom in centromeres:
+            midpoint = sum(centromeres[chrom]) / (2 * BIN_BP)
+            ax.plot(midpoint, y - .43, 'v', ms=3.6, mew=0, color=ink, clip_on=False)
+        n = counts.sum()
+        ax.text(1.065, y, f'{n:,}', transform=ax.get_yaxis_transform(),
+                ha='right', va='center', color=ink if n else '#768592')
+    return fig
+
+
+def plot_variant_ideogram(variant_df, output_prefix):
+    """Export a double-column GRCh38 density figure."""
+    import matplotlib as mpl
+
+    bins, skipped = variant_density(variant_df)
+    total = int(sum(values.sum() for values in bins.values()))
+    if total:
+        with mpl.rc_context({'font.family': 'DejaVu Sans', 'font.size': 8,
+                             'text.color': '#203344', 'svg.fonttype': 'none',
+                             'pdf.fonttype': 42}):
+            fig = draw_ideogram(bins, load_centromeres())
+            for extension in ('svg', 'pdf', 'png'):
+                fig.savefig(f"{output_prefix}_ideogram.{extension}", dpi=600)
+    return {'plotted': total, 'skipped': skipped}
 
 
 def main():
@@ -2040,7 +1952,9 @@ def main():
         if not concatenated_df.empty:
             print(f"Generating chromosome ideogram for {input_file}...")
             result = plot_variant_ideogram(concatenated_df, output_name)
-            print(f"Ideogram generated: {result['plotted']} variants plotted, {result['skipped']} skipped")
+            duplicates = len(concatenated_df) - result['plotted'] - result['skipped']
+            print(f"Ideogram: {len(concatenated_df)} rows, {result['plotted']} unique variants, "
+                  f"{duplicates} duplicate rows, {result['skipped']} skipped")
         
         write_cohort_stats(ped_file_df, report_samples_by_family, concatenated_df, stats_file)
         print(f"Cohort statistics saved to {stats_file}")

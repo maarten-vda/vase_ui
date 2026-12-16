@@ -1,11 +1,21 @@
 # UI for VASE
 ___
 ## Introduction
-VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/david-a-parry/vase) to HTML reports for ease of clinical interpretation. Each input produces four outputs:
+VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/david-a-parry/vase) to HTML reports for ease of clinical interpretation. Each input produces the following reports.
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports. 
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
 3. Per-gene statistics: Excel report on counts of variants in all covered genes. This allows quick searching of genes with recurrent variants, or known disease genes with relevant variants in undiagnosed probands.
 4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, total and de novo variant counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. De novo counts include variants carried by a proband whose two parents are present in the corresponding family sheet and have reference genotypes. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled variant counts count each variant once per proband; recurrent variant counts include only variants found in more than one proband.
+
+5. Genome-wide density figure in PDF, SVG and PNG for reports with valid variant coordinates.
+
+### Reading the density figure
+
+The figure assumes **GRCh38** coordinates. Each chromosome uses the same physical scale. Triangles mark the midpoints of the bundled UCSC centromere intervals. Mitochondrial variants contribute to the overall count and are listed separately in the subtitle.
+
+Each coloured window counts distinct combinations of chromosome, position, reference and alternate alleles across the filtered report. Repeated observations across families count once. Positions 1 through 1,000,000 form the first window. The final window on each chromosome shows the raw count for its remaining bases. The colour bar uses a square-root scale from zero to the largest nuclear window count in that report. Check the scale when comparing reports. Counts reflect the reported variants and can vary with sequencing coverage and filtering.
+
+Use `<input-stem>_ideogram.pdf` for vector artwork with embedded fonts, `_ideogram.svg` for editable labels, or `_ideogram.png` for a 600 dpi raster at 180 mm width.
 
 The family and per-gene HTML reports are automatically split into numbered parts when needed to keep each file at or below 20 MB. Reports with no splitting use the original output filename; reports split into multiple parts use `_part_001`, `_part_002`, `_part_003`, and so on. Each part's selector lists every family or gene, and selecting one in another part opens the corresponding file. A single family or gene is kept intact even if it exceeds 20 MB; the generator prints a warning in that case.
 
@@ -18,6 +28,7 @@ VASE UI has only been tested in a singular conda environment running the followi
 - requests 2.32.3
 - scipy 1.15.3
 - openpyxl 3.1.5
+- matplotlib 3.10.0
 
 ### Quickstart guide
 This requires the conda command and installs a conda environment in the default folder

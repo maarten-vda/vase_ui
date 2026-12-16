@@ -30,6 +30,16 @@ def synthetic_genome():
 
 
 class IdeogramTests(unittest.TestCase):
+    def test_numeric_autosomes_and_x_with_coordinates_only(self):
+        df = pd.DataFrame({
+            'chrom': [i % 22 + 1 for i in range(20_000)] + ['X'] * 300,
+            'pos': range(1, 20_301),
+        })
+        bins, skipped = report.variant_density(df)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(sum(bins[str(i)].sum() for i in range(1, 23)), 20_000)
+        self.assertEqual(bins['X'].sum(), 300)
+
     def test_one_based_edges_aliases_and_duplicate_alleles(self):
         df = pd.DataFrame([
             (1, 1, 'A'), ('chr1', 1, 'A'), ('1.0', 1, 'G'),
@@ -38,7 +48,11 @@ class IdeogramTests(unittest.TestCase):
             ('Y', 57227416, 'T'), ('2', 0, 'G'), ('X', 1.5, 'A'),
             ('GL123', 1, 'A'), ('X', None, 'G'), ('X', np.inf, 'G'),
         ], columns=['chrom', 'pos', 'alts'])
-        bins, skipped = report.variant_density(df)
+        with self.assertWarnsRegex(UserWarning, 'Skipped 6 ideogram rows') as warning:
+            bins, skipped = report.variant_density(df)
+        self.assertIn('unsupported chromosome or contig=1', str(warning.warning))
+        self.assertIn('missing or non-integer position=3', str(warning.warning))
+        self.assertIn('position outside GRCh38 chromosome bounds=2', str(warning.warning))
         self.assertEqual(skipped, 6)
         self.assertEqual(bins['1'][:2].tolist(), [3, 1])
         self.assertEqual(bins['Y'][-1], 1)
