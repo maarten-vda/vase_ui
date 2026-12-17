@@ -1,7 +1,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import pandas as pd
 
@@ -49,12 +48,11 @@ class CohortStatsTests(unittest.TestCase):
             ]
         )
 
-        with patch.object(process_multisample_sheet, "x_genes", {"XGENE"}):
-            stats = dict(
-                process_multisample_sheet.calculate_cohort_stats(
-                    self.ped, self.report_samples, variants
-                )
+        stats = dict(
+            process_multisample_sheet.calculate_cohort_stats(
+                self.ped, self.report_samples, variants, x_genes={"XGENE"}
             )
+        )
 
         self.assertEqual(stats["Number of probands"], 3)
         self.assertEqual(stats["Number of trios"], 1)
@@ -122,28 +120,22 @@ class CohortStatsTests(unittest.TestCase):
             columns=["chrom", "pos", "ref", "alts", "Gene", "P2", "P2%raw"],
         )
 
-        with (
-            patch.object(process_multisample_sheet, "gene_dict", {"GENE1": "U1", "XGENE": "U2"}),
-            patch.object(
-                process_multisample_sheet,
-                "uniprot_db_dict",
-                {
-                    "U1": {"gene_name": "Gene 1", "length": 100},
-                    "U2": {"gene_name": "Gene X", "length": 100},
-                },
-            ),
-            patch.object(process_multisample_sheet, "x_genes", {"XGENE"}),
-            patch.object(process_multisample_sheet, "probands_list", ["P1", "P2"], create=True),
-            patch.object(process_multisample_sheet, "male_probands_list", ["P1", "P2"], create=True),
-        ):
-            concatenated, _, _, _ = process_multisample_sheet.concatenate_dfs(
-                {"F1": first_report, "F2": haploid_first_report}
+        concatenated, _, _, _ = process_multisample_sheet.concatenate_dfs(
+            {"F1": first_report, "F2": haploid_first_report},
+            proband_ids={"P1", "P2"},
+            male_probands={"P1", "P2"},
+            x_genes={"XGENE"},
+            gene_map={"GENE1": "U1", "XGENE": "U2"},
+            uniprot_db={
+                "U1": {"gene_name": "Gene 1", "length": 100},
+                "U2": {"gene_name": "Gene X", "length": 100},
+            },
+        )
+        stats = dict(
+            process_multisample_sheet.calculate_cohort_stats(
+                ped, {"F1": {"P1"}, "F2": {"P2"}}, concatenated, x_genes={"XGENE"}
             )
-            stats = dict(
-                process_multisample_sheet.calculate_cohort_stats(
-                    ped, {"F1": {"P1"}, "F2": {"P2"}}, concatenated
-                )
-            )
+        )
 
         self.assertEqual(stats["Number of unique homozygous variants"], 1)
         self.assertEqual(

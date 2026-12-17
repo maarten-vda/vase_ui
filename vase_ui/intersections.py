@@ -1,0 +1,66 @@
+"""Per-gene counts of distinct variants shared between VASE reports."""
+
+from collections import defaultdict
+from collections.abc import Mapping
+
+import numpy as np
+import pandas as pd
+
+
+GeneVariantSets = dict[str, set[tuple[str, str, str, str]]]
+IntersectionCounts = dict[str, dict[str, int]]
+
+
+def normalize_variant_component(value: object) -> str:
+    """Format whole numbers as integers while preserving strings exactly."""
+    if isinstance(value, (int, float, np.integer, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def get_gene_variant_sets(dfs: Mapping[str, pd.DataFrame]) -> GeneVariantSets:
+    """Collect distinct (chrom, pos, ref, alts) keys per gene across family sheets.
+
+    Chromosome aliases remain distinct. The complete alternate allele field,
+    including allele order and spacing, forms one component of the key.
+    """
+    variants_by_gene = defaultdict(set)
+    variant_columns = ['chrom', 'pos', 'ref', 'alts']
+    for df in dfs.values():
+        if not {'Gene', *variant_columns} <= set(df.columns):
+            continue
+        for row in df[['Gene', *variant_columns]].itertuples(index=False, name=None):
+            gene, *variant = row
+            if pd.isna(gene) or str(gene) == '':
+                continue
+            if any(pd.isna(value) for value in variant):
+                continue
+            variants_by_gene[str(gene)].add(
+                tuple(normalize_variant_component(value) for value in variant)
+            )
+    return dict(variants_by_gene)
+
+
+def get_intersection_counts(
+    current_variants: GeneVariantSets,
+    comparison_variants: Mapping[str, GeneVariantSets],
+) -> IntersectionCounts:
+    """Count shared variants for each current gene in peer filename order."""
+    return {
+        filename: {
+            gene: len(variants & peer_variants.get(gene, set()))
+            for gene, variants in current_variants.items()
+        }
+        for filename, peer_variants in comparison_variants.items()
+    }
+
+
+def add_intersection_columns(
+    per_gene_df: pd.DataFrame, intersection_counts: IntersectionCounts
+) -> pd.DataFrame:
+    """Append integer counts in place, filling missing genes with zero."""
+    for filename, counts_by_gene in intersection_counts.items():
+        per_gene_df[f"n_isec_{filename}"] = (
+            per_gene_df['Gene'].map(counts_by_gene).fillna(0).astype(int)
+        )
+    return per_gene_df

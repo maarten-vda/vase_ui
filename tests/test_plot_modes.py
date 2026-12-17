@@ -1,0 +1,87 @@
+import re
+import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import pandas as pd
+
+import cohort_plots as charts
+import run_vase_ui as report
+from vase_ui import reference_data
+from vase_ui.plots import common
+
+
+class PlotModes(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name)
+        data = Path(report.__file__).parent / 'test_data'
+        self.args = ['--input', str(data / 'tooltip_annotations_vase.xlsx'),
+                     '--ped', str(data / 'tooltip_annotations.ped'), '--output', folder.name]
+
+    def run_cli(self, *options):
+        report.main([*self.args, *options])
+
+    def test_mutually_exclusive(self):
+        error = StringIO()
+        with redirect_stderr(error), self.assertRaises(SystemExit) as exc:
+            self.run_cli('--plots', 'none', '--no-reports')
+        self.assertEqual(exc.exception.code, 2)
+        self.assertIn('mutually exclusive', error.getvalue())
+
+    def test_default_plots_only(self):
+        with patch.object(report.annotations, 'prepare_annotations', side_effect=AssertionError):
+            self.run_cli('--no-reports')
+        self.assertEqual({p.name for p in self.output.iterdir()},
+                         {f'tooltip_annotations_vase_{name}.{ext}'
+                          for name in ('ideogram', 'read_depth') for ext in ('svg', 'pdf', 'png')})
+
+    def test_none_runs_only_reports(self):
+        with patch.object(report, 'generate_plots', side_effect=AssertionError), \
+             patch.object(reference_data, 'load_gene_map', return_value={'TP53': 'P04637'}), \
+             patch.object(reference_data, 'load_uniprot_db', return_value={}):
+            self.run_cli('--plots', 'none')
+        self.assertCountEqual([p.suffix for p in self.output.iterdir()], ['.xlsx', '.html', '.html', '.tsv'])
+
+    def test_complete_book(self):
+        # Save actual PDF pages while avoiding high-resolution rasterisation in this test.
+        def page(fig, prefix, pdf):
+            pdf.savefig(fig)
+
+        with patch.object(common, 'save_figure', side_effect=page) as save:
+            self.run_cli('--plots', 'all', '--no-reports')
+        root = self.output / 'tooltip_annotations_vase_plots'
+        self.assertEqual(set(self.output.iterdir()), {root})
+        self.assertEqual({d.name for d in root.iterdir() if d.is_dir()}, set(charts.CATEGORIES))
+        names = {Path(call.args[1]).name for call in save.call_args_list}
+        self.assertTrue({'tooltip_annotations_vase_read_depth', 'tooltip_annotations_vase_ideogram',
+                         'allele_balance', 'depth_vs_balance', 'sift', 'gnomad_genomes',
+                         'annotation_completeness', 'top_genes', 'clin_sig'} <= names)
+        book = (root / 'tooltip_annotations_vase_visualisations.pdf').read_bytes()
+        self.assertEqual(len(re.findall(rb'/Type /Page\b', book)), len(names))
+
+    def test_carrier_and_annotation_aggregation(self):
+        df = pd.DataFrame({
+            'chrom': [1, 1, 2], 'pos': [5, 5, 7], 'ref': ['A']*3, 'alts': ['C,G']*3,
+            'SYMBOL': ['A', 'B', 'C'], 'INHERITANCE': ['AR', 'AD', 'AD'],
+            'FORMAT': ['AD:GT:DP:GQ']*3,
+            'P1': ['15,3,5:2|0:27:85']*2 + ['0,4,9:1/2:13:42'],
+            'P2': ['20,0,0:0/0:20:99']*3, 'parent': ['10,10:0/1:20:98']*3,
+            'SIFT': ['deleterious(0.04)', '0.01', '.'], 'REVEL_score': ['0.3&0.7', '.', '0.9'],
+        })
+        calls = charts.carrier_calls({'F': df}, ['P1', 'P2'])
+        self.assertEqual(len(calls), 2)
+        first, second = calls.values()
+        self.assertEqual(first.balance, .25)
+        self.assertEqual(first.quality, 85)
+        self.assertEqual(first.genes, {'A', 'B'})
+        self.assertEqual(first.models, {'AD', 'AR'})
+        self.assertIsNone(second.balance)
+        df.index = [0, 0, 1]
+        scores = charts.score_table(df)
+        self.assertEqual(scores['SIFT'].dropna().tolist(), [.01])
+        self.assertEqual(scores['REVEL'].tolist(), [.7, .9])
