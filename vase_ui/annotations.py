@@ -1,6 +1,8 @@
 """Prepare VASE annotations and variant identifiers independently of HTML rendering."""
 
 from collections.abc import Collection, Sequence
+import re
+from urllib.parse import unquote
 
 import numpy as np
 import pandas as pd
@@ -29,6 +31,19 @@ _EXCLUDED_COLUMNS = {
     "VARITY_R_pred", "ESM1b_pred", "DOMAINS", "SpliceAI_pred_SYMBOL",
 }
 _SPLICE_EVENTS = ("Acceptor Gain", "Acceptor Loss", "Donor Gain", "Donor Loss")
+
+
+def clinvar_labels(value: object) -> set[str]:
+    """Normalise CLIN_SIG labels for counting, preserving combined slash categories."""
+    if pd.isna(value):
+        return set()
+    labels = set()
+    for part in re.split(r"[&,|;]", str(value)):
+        label = " ".join(unquote(part).casefold().replace("_", " ").split())
+        label = re.sub(r"\s*/\s*", "/", label)
+        if label not in {"", ".", "-"}:
+            labels.add(label)
+    return labels
 
 
 def _column_name(name: str) -> str:

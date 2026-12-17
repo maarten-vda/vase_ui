@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the parser shared by both Python launchers."""
+    """Build the argument parser for the VASE UI command."""
     parser = argparse.ArgumentParser(description="Generate reports and plots from VASE Excel workbooks.")
     parser.add_argument(
         "--input", required=True, help="Comma-separated paths to input VASE report Excel files"
@@ -16,16 +16,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory for generated files (defaults to the current directory)",
     )
     parser.add_argument(
-        "--panel", action="store_true", default=None, help="Filter by the built-in gene panel"
+        "--panel", metavar="PATH",
+        help="Add an in_panel column to the per-gene workbook using one gene symbol per line",
     )
-    parser.add_argument("--panel_path", help="Path to a custom gene panel (one symbol per line)")
+    parser.add_argument(
+        "--panel-filter", action="store_true",
+        help="Restrict reports and plots to genes listed in --panel",
+    )
     parser.add_argument(
         "--undiagnosed", help="Path to a list of undiagnosed family IDs matching the PED file"
     )
     parser.add_argument("--go_scores", help="Path to an existing GO enrichment scores TSV file")
     parser.add_argument(
         "--make_go_enrichments", metavar="INPUT_TSV",
-        help="Generate GO enrichment scores from this gene/proband count TSV using the bundled GO data",
+        help="Generate go_enrichment_scores.tsv in the output directory from this gene/proband count TSV",
     )
     parser.add_argument(
         "--ped", required=True, help="Comma-separated PED paths, in the same order as --input"
@@ -70,6 +74,9 @@ def validate_args(
     if args.no_reports and args.plots == "none":
         parser.error("--no-reports and --plots none are mutually exclusive")
 
+    if args.panel_filter and not args.panel:
+        parser.error("--panel-filter requires --panel PATH")
+
     if args.go_scores and args.make_go_enrichments:
         parser.error("--go_scores and --make_go_enrichments cannot be used together")
 
@@ -86,11 +93,5 @@ def validate_args(
         )
     if args.output:
         Path(args.output).mkdir(parents=True, exist_ok=True)
-
-    if args.panel and args.panel_path:
-        parser.error(
-            "Cannot use both --panel and --panel_path. Use --panel to filter by default gene panel "
-            "or provide a custom panel with --panel_path."
-        )
 
     return list(zip(input_files, ped_files, output_names, strict=True))

@@ -6,11 +6,8 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from process_multisample_sheet import (
-    generate_html_chunks,
-    generate_html_report,
-    generate_per_gene_html,
-)
+from vase_ui.reports.html import generate_html_report, generate_per_gene_html
+from vase_ui.reports.splitting import generate_html_chunks
 
 
 class GenerateHtmlChunksTests(unittest.TestCase):

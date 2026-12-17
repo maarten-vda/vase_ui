@@ -8,7 +8,7 @@ from typing import TextIO
 import pandas as pd
 
 from . import reference_data
-from .genotypes import hemizygous_if_x_linked, parse_genotype, sample_calls
+from .genotypes import Genotype, hemizygous_if_x_linked, parse_genotype, sample_calls
 
 
 _VARIANT_COLUMNS = ("chrom", "pos", "ref", "alts")
@@ -78,9 +78,41 @@ def _both_parents_reference(parent_ids: _ParentIDs, calls: dict) -> bool:
     return True
 
 
+def _proband_carriers(
+    calls: dict, parents: Mapping[str, _ParentIDs]
+) -> Iterator[tuple[str, Genotype, bool]]:
+    """Apply the same carrier and de novo criteria to the workbook and cohort TSV."""
+    for sample, raw_call in calls.items():
+        sample = str(sample)
+        if sample not in parents:
+            continue
+        genotype = parse_genotype(raw_call)
+        if genotype.is_cohort_carrier:
+            yield sample, genotype, _both_parents_reference(parents[sample], calls)
+
+
 def _scaled_count(carriers_by_variant: Mapping[tuple, set[str]]) -> int:
     """Count each distinct proband–variant pair once."""
     return sum(len(carriers) for carriers in carriers_by_variant.values())
+
+
+def de_novo_counts_by_gene(
+    pedigree: pd.DataFrame,
+    families: Mapping[str, pd.DataFrame],
+    variants: pd.DataFrame,
+) -> dict[str, tuple[int, int]]:
+    """Count distinct de novo sites and proband–site pairs using the TSV rules."""
+    probands = pedigree[pd.to_numeric(pedigree["affected"], errors="coerce") == 2]
+    parents, counts = _family_structure(probands, get_report_samples_by_family(families, pedigree))
+    if not counts[2]:
+        return {}
+
+    by_gene = defaultdict(lambda: defaultdict(set))
+    for gene, site, calls in _variant_rows(variants):
+        for sample, _, is_de_novo in _proband_carriers(calls, parents):
+            if is_de_novo:
+                by_gene[gene][site].add(sample)
+    return {gene: (len(sites), _scaled_count(sites)) for gene, sites in by_gene.items()}
 
 
 def calculate_cohort_stats(
@@ -92,7 +124,6 @@ def calculate_cohort_stats(
 ) -> list[tuple[str, int]]:
     """Calculate ordered cohort statistics for one workbook and its associated PED."""
     proband_rows = ped_file_df[pd.to_numeric(ped_file_df["affected"], errors="coerce") == 2]
-    proband_ids = set(proband_rows["individual_id"].astype(str))
     male = pd.to_numeric(proband_rows["sex"], errors="coerce") == 1
     male_proband_ids = set(proband_rows.loc[male, "individual_id"].astype(str))
     proband_parents, parent_counts = _family_structure(proband_rows, report_samples_by_family)
@@ -106,17 +137,10 @@ def calculate_cohort_stats(
     compound_het_variants = defaultdict(set)
 
     for gene, variant_id, calls in _variant_rows(variant_df):
-        for sample_id, raw_call in calls.items():
-            sample_id = str(sample_id)
-            if sample_id not in proband_ids:
-                continue
-            genotype = parse_genotype(raw_call)
-            if not genotype.is_cohort_carrier:
-                continue
-
+        for sample_id, genotype, is_de_novo in _proband_carriers(calls, proband_parents):
             variant_probands[variant_id].add(sample_id)
             gene_variant_probands[(gene, variant_id)].add(sample_id)
-            if _both_parents_reference(proband_parents.get(sample_id, (None, None)), calls):
+            if is_de_novo:
                 de_novo[variant_id].add(sample_id)
 
             zygosity = genotype.cohort_zygosity
@@ -143,7 +167,7 @@ def calculate_cohort_stats(
     genes = set(variant_df["Gene"].dropna().astype(str)) - {""} if "Gene" in variant_df else set()
 
     return [
-        ("Number of probands", len(proband_ids)),
+        ("Number of probands", len(proband_parents)),
         ("Number of trios", parent_counts[2]),
         ("Number of doublets", parent_counts[1]),
         ("Number of singletons", parent_counts[0]),

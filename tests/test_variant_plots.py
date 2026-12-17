@@ -43,6 +43,35 @@ class VariantPlotTests(unittest.TestCase):
             completeness, {"Molecular consequence": 100, "ClinVar clinical significance": 50}
         )
 
+    def test_clinvar_normalises_before_counting_and_keeps_long_labels_distinct(self):
+        prefix = "conflicting classifications of "
+        rows = pd.DataFrame(
+            {
+                "ref": "A", "alts": "C",
+                "CLIN_SIG": [
+                    " Likely_Pathogenic & likely   pathogenic ", "LIKELY PATHOGENIC",
+                    "likely_pathogenic|Pathogenic / Likely_pathogenic",
+                    "pathogenic%2Flikely_pathogenic",
+                    prefix + "pathogenicity", prefix + "pathogenicity for drug response", ".",
+                ],
+            },
+            index=[0, 0, 1, 1, 2, 3, 4],
+        )
+        completeness = {}
+        fig = next(fig for _, name, fig in variant_figures(rows, completeness) if name == "clin_sig")
+        FigureCanvasAgg(fig).draw()
+        ax = fig.axes[0]
+        counts = {
+            label.get_text().replace("\n", " "): bar.get_width()
+            for label, bar in zip(ax.get_yticklabels(), ax.patches, strict=True)
+        }
+        self.assertEqual(len(ax.patches), 4)
+        self.assertEqual(counts, {
+            "likely pathogenic": 2, "pathogenic/likely pathogenic": 1,
+            prefix + "pathogenicity": 1, prefix + "pathogenicity for drug response": 1,
+        })
+        self.assertEqual(completeness["ClinVar clinical significance"], 80)
+
     def test_predictor_reductions_and_spliceai_delta_scores(self):
         rows = pd.DataFrame(
             {

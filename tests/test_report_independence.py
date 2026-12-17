@@ -11,7 +11,6 @@ import warnings
 
 import pandas as pd
 
-import process_multisample_sheet as legacy
 import run_vase_ui as report
 from vase_ui import loader, reference_data
 from vase_ui.models import ReportOptions
@@ -94,6 +93,7 @@ class ReportIndependenceTests(unittest.TestCase):
                     self.assertEqual(counts["Number of unique hemizygous variants"], hemi)
 
                     genes = pd.read_excel(output / f"{name}_per_gene.xlsx", index_col="Gene")
+                    self.assertNotIn("in_panel", genes)
                     self.assertEqual(genes["n_chrX_hemizygotes"].to_dict(), {"BOTH": 0, "XGENE": hemi})
                     self.assertEqual(genes["n_hom_probands"].to_dict(), {"BOTH": hom - 1, "XGENE": 1})
                     self.assertEqual(genes.filter(like="n_isec_").to_dict(), {
@@ -101,7 +101,7 @@ class ReportIndependenceTests(unittest.TestCase):
                     })
 
     def test_workbooks_share_options_but_own_their_sheets_and_proband_sets(self):
-        options = ReportOptions(gene_panel=frozenset({"BOTH"}))
+        options = ReportOptions(gene_panel=frozenset({"BOTH"}), panel_filter=True)
         with redirect_stdout(StringIO()):
             first, second = [
                 loader.load_report(
@@ -120,6 +120,51 @@ class ReportIndependenceTests(unittest.TestCase):
         self.assertEqual(first.output_prefix, self.root / "first")
         self.assertEqual(second.input_path, self.root / "second.xlsx")
 
+    def test_panel_annotates_all_genes_and_only_filters_when_requested(self):
+        panel = self.root / "genes.txt"
+        panel.write_text(" BOTH \n", encoding="utf-8")
+        for name, options, expected in [
+            ("annotated", [], {"BOTH": True, "XGENE": False}),
+            ("filtered", ["--panel-filter"], {"BOTH": True}),
+        ]:
+            with self.subTest(name=name):
+                output = self.run_cli(name, ["first"], "--panel", str(panel), *options)
+                genes = pd.read_excel(output / "first_per_gene.xlsx", index_col="Gene")
+                self.assertEqual(genes["in_panel"].to_dict(), expected)
+                html = (output / "first_per_gene.html").read_text(encoding="utf-8")
+                self.assertEqual("XGENE" in html, "XGENE" in expected)
+
+    def test_gene_counts_use_pedigree_and_clinvar_across_transcripts(self):
+        workbook = self.root / "first.xlsx"
+        rows = pd.read_excel(workbook)
+        rows["P3"] = ["0/0:20,0,0", "0/0:20,0"]
+        rows["CLIN_SIG"] = [None, "benign"]
+        later = rows.iloc[[1]].assign(CLIN_SIG=" Pathogenic / Likely_pathogenic ")
+        pd.concat([rows, later]).to_excel(workbook, sheet_name="F1", index=False)
+        (self.root / "first.ped").write_text(
+            "F1\tP1\tP3\tP2\t1\t2\nF1\tP2\t0\t0\t2\t1\nF1\tP3\t0\t0\t1\t1\n"
+        )
+        output = self.run_cli("counts", ["first"])
+        genes = pd.read_excel(output / "first_per_gene.xlsx", index_col="Gene")
+        for column in ("n_de_novo_variants", "n_de_novo_calls", "n_clinvar_pathogenic"):
+            self.assertEqual(genes[column].to_dict(), {"BOTH": 0, "XGENE": 1})
+        counts = pd.read_csv(output / "first_stats.tsv", sep="\t", index_col="Statistic")["Count"]
+        self.assertEqual(counts["Number of unique de novo variants"], 1)
+
+    def test_empty_panel_with_undiagnosed_families(self):
+        panel = self.root / "empty.txt"
+        panel.write_text("", encoding="utf-8")
+        families = self.root / "families.txt"
+        families.write_text("F1\n", encoding="utf-8")
+        args = ["--panel", str(panel), "--undiagnosed", str(families)]
+        annotated = self.run_cli("annotated", ["first"], *args)
+        genes = pd.read_excel(annotated / "first_per_gene.xlsx")
+        self.assertEqual(genes["in_panel"].tolist(), [False, False])
+        filtered = self.run_cli("filtered", ["first"], *args, "--panel-filter")
+        genes = pd.read_excel(filtered / "first_per_gene.xlsx")
+        self.assertIn("in_panel", genes)
+        self.assertTrue(genes.empty)
+
     def test_plots_only_pairs_probands_and_skips_report_inputs(self):
         panel = self.root / "genes.txt"
         panel.write_text("BOTH\n", encoding="utf-8")
@@ -132,7 +177,7 @@ class ReportIndependenceTests(unittest.TestCase):
             self.run_cli(
                 "plots", ["second", "first"], "--no-reports",
                 "--go_scores", "missing.tsv", "--undiagnosed", "missing.txt",
-                "--panel_path", str(panel), plots="basic",
+                "--panel", str(panel), "--panel-filter", plots="basic",
             )
         self.assertEqual(plot.call_count, 2)
         for call, name, family, proband in zip(
@@ -161,7 +206,28 @@ class ReportIndependenceTests(unittest.TestCase):
             "gene_dict", "uniprot_db_dict", "x_genes",
         ):
             self.assertNotIn(name, vars(report))
-            self.assertNotIn(name, vars(legacy))
+
+    def test_generated_go_scores_are_saved_once_and_shared_across_workbooks(self):
+        counts = self.root / "counts.tsv"
+        counts.write_text("BOTH\t2\n", encoding="utf-8")
+        scores = self.root / "results" / "go_enrichment_scores.tsv"
+
+        def generate_scores(command, *, check):
+            self.assertTrue(check)
+            self.assertEqual(command[2:], ["--input", str(counts), "--output", str(scores)])
+            scores.write_text(
+                "Key\tF_enrichment_norm\tP_enrichment_norm\tC_enrichment_norm\n"
+                "U1\t0.25\t0.5\t0.75\n",
+                encoding="utf-8",
+            )
+
+        with patch.object(loader.subprocess, "run", side_effect=generate_scores) as generate:
+            output = self.run_cli("results", ["first", "second"], "--make_go_enrichments", str(counts))
+        generate.assert_called_once()
+        self.assertTrue(scores.is_file())
+        for name in ("first", "second"):
+            genes = pd.read_excel(output / f"{name}_per_gene.xlsx", index_col="Gene")
+            self.assertEqual(genes.loc["BOTH", "mean_go_enrichment"], 0.5)
 
     def test_go_scores_do_not_carry_over_to_next_invocation(self):
         scores = self.root / "scores.tsv"

@@ -37,11 +37,13 @@ def _write_report(report: VaseReport, intersection_counts: IntersectionCounts) -
         concatenate_dfs,
         proband_ids=report.probands,
         male_probands=report.male_probands,
+        pedigree=report.pedigree,
         go_enrichments_df=report.options.go_scores,
     )
     selected = report.options.undiagnosed_ids
     variants, genes, _, selected_genes = generate_per_gene_df(
-        report.families, selected or (), gene_workbook, intersection_counts, summarize=summarize
+        report.families, selected or (), gene_workbook, intersection_counts,
+        summarize=summarize, gene_panel=report.options.gene_panel,
     )
     write_cohort_stats(report.pedigree, samples, variants, stats_file)
     print(f"Cohort statistics saved to {stats_file}")
@@ -58,12 +60,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = cli.build_parser()
     args = parser.parse_args(argv)
     report_paths = cli.validate_args(parser, args)
-    panel = loader.load_gene_panel(args.panel, args.panel_path)
+    panel = loader.read_ids(args.panel) if args.panel else None
     selected = scores = None
     if not args.no_reports:
         selected = loader.read_ids(args.undiagnosed) if args.undiagnosed else None
-        scores = loader.load_go_scores(args.go_scores, args.make_go_enrichments)
-    options = ReportOptions(gene_panel=panel, undiagnosed_ids=selected, go_scores=scores)
+        scores = loader.load_go_scores(args.go_scores, args.make_go_enrichments, args.output)
+    options = ReportOptions(
+        gene_panel=panel, panel_filter=args.panel_filter, undiagnosed_ids=selected, go_scores=scores
+    )
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", FutureWarning)

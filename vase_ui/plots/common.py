@@ -147,6 +147,8 @@ def categories(
     unit: str = 'Variants',
     pie: bool = False,
     limit: int = 20,
+    *,
+    wrap_labels: bool = False,
 ) -> Figure | None:
     """Plot ranked categories as horizontal bars or a pie with a count legend."""
     if not counts:
@@ -166,11 +168,25 @@ def categories(
         legend = [f'{n}   {v:,} ({v / total:.1%})' for n, v in zip(names, values)]
         ax.legend(wedges, legend, frameon=False, loc='center left', bbox_to_anchor=(1, .5))
     else:
+        from textwrap import fill
+
         from matplotlib.ticker import MaxNLocator
 
-        fig, ax = panel(title, note, height=max(3, 1.65 + .25 * len(items)), left=.405)
-        ax.barh(range(len(values)), values, color=TEAL, height=.7)
-        ax.set_yticks(range(len(names)), [n if len(n) <= 33 else n[:32] + '…' for n in names])
+        if wrap_labels:
+            # ClinVar terms can share a long prefix. Keep the distinguishing text visible.
+            names = [fill(n, width=31) for n in names]
+            lines = np.array([1 + n.count('\n') for n in names])
+            positions = lines.cumsum() - lines / 2
+            line_count = lines.sum()
+        else:
+            names = [n if len(n) <= 33 else n[:32] + '…' for n in names]
+            positions = range(len(names))
+            line_count = len(names)
+        fig, ax = panel(title, note, height=max(3, 1.65 + .25 * line_count), left=.405)
+        ax.barh(positions, values, color=TEAL, height=.7)
+        ax.set_yticks(positions, names)
+        if wrap_labels:
+            ax.set_ylim(0, line_count)
         ax.invert_yaxis()
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=5))
         ax.grid(axis='x', color=GRID_COLOR, lw=.6)

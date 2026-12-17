@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 import gzip
+from importlib.util import find_spec
 from io import StringIO
 import json
 from pathlib import Path
@@ -82,3 +83,20 @@ class GoEnrichmentTests(unittest.TestCase):
         for accession, expected in [("U1", [5.5, 6, 0]), ("U2", [5, 9, 9]), ("U3", [5, 0, 0])]:
             with self.subTest(accession=accession):
                 self.assertEqual([scores[accession][f"{a}_enrichment"] for a in "FPC"], expected)
+
+    @unittest.skipUnless(find_spec("scipy"), "SciPy is required for GO percentile ranks")
+    def test_written_tsv_uses_minimum_rank_for_ties_including_zero(self):
+        genes = pd.DataFrame([["A", 2, "U1"], ["B", 3, "U2"]])
+        with redirect_stdout(StringIO()):
+            counts = go.add_go_to_tsv(self.goa, genes, self.ontology, self.output)
+            go.make_enrichment_scores_tsv(*counts, self.output, self.goa, self.ontology)
+        scores = pd.read_csv(self.output, sep="\t", index_col="Key")
+        self.assertEqual(list(scores.index), ["U1", "U2", "U3"])
+        self.assertEqual(scores.loc["U1", "F"], "['GO:2', 'GO:1']")
+        for aspect, expected in [
+            ("F", [1, 1 / 3, 1 / 3]), ("P", [2 / 3, 1, 1 / 3]), ("C", [1 / 3, 1, 1 / 3]),
+        ]:
+            with self.subTest(aspect=aspect):
+                actual = scores[f"{aspect}_enrichment_norm"]
+                for value, rank in zip(actual, expected, strict=True):
+                    self.assertAlmostEqual(value, rank)

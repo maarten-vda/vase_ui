@@ -6,6 +6,8 @@ from pathlib import Path
 import pandas as pd
 
 from . import reference_data
+from .annotations import clinvar_labels
+from .cohort_statistics import de_novo_counts_by_gene
 from .genotypes import hemizygous_if_x_linked, parse_genotype, sample_calls
 from .intersections import IntersectionCounts, add_intersection_columns
 from .reports.formatting import merged_sample_text
@@ -15,6 +17,7 @@ FamilySheets = Mapping[str, pd.DataFrame]
 GeneStatistics = dict[str, dict[str, object]]
 GeneSummary = tuple[pd.DataFrame, GeneStatistics, int, str]
 _VARIANT_COLUMNS = ["chrom", "pos", "ref", "alts"]
+_PATHOGENIC_LABELS = {"pathogenic", "likely pathogenic", "pathogenic/likely pathogenic"}
 _SHARED_FIELDS = {
     "uniprot", "full_name", "gene_length", "f_enrichment", "p_enrichment", "c_enrichment",
     "mean_go_enrichment",
@@ -104,11 +107,22 @@ def _merge_sample_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop(columns=raw_columns + samples, errors="ignore")
 
 
+def _clinvar_pathogenic_counts(variants: pd.DataFrame) -> dict[str, int]:
+    """Count each qualifying site once per gene, even across multiple families."""
+    significance = variants.get("Clinical Significance", variants.get("CLIN_SIG"))
+    if significance is None:
+        return {}
+    matches = significance.map(lambda value: not _PATHOGENIC_LABELS.isdisjoint(clinvar_labels(value)))
+    sites = variants.loc[matches, ["Gene", *_VARIANT_COLUMNS]].dropna().drop_duplicates()
+    return sites.groupby("Gene", sort=False).size().to_dict()
+
+
 def concatenate_dfs(
     dfs: FamilySheets,
     proband_ids: Collection[str],
     male_probands: Collection[str],
     *,
+    pedigree: pd.DataFrame | None = None,
     go_enrichments_df: pd.DataFrame | None = None,
     x_genes: Collection[str] | None = None,
     gene_map: Mapping[str, str] | None = None,
@@ -124,6 +138,8 @@ def concatenate_dfs(
 
     proband_ids = set(proband_ids)
     male_probands = set(male_probands)
+    de_novo = de_novo_counts_by_gene(pedigree, dfs, variants) if pedigree is not None else {}
+    clinvar_pathogenic = _clinvar_pathogenic_counts(variants)
     stats = {}
     missing_scores = []
     go_rows = None
@@ -159,12 +175,16 @@ def concatenate_dfs(
         hom, het, compound, hemizygous = calculate_gene_proband_stats(
             rows, proband_ids, male_probands, gene in x_genes
         )
+        de_novo_sites, de_novo_calls = de_novo.get(gene, (0, 0))
         stats[gene] = {
             "uniprot": uniprot,
             "full_name": gene_name,
             "gene_length": gene_length,
             "total_n_variants": len(rows),
             "n_recurrent": int(rows.groupby(_VARIANT_COLUMNS).size().gt(1).sum()),
+            "n_de_novo_variants": de_novo_sites,
+            "n_de_novo_calls": de_novo_calls,
+            "n_clinvar_pathogenic": clinvar_pathogenic.get(gene, 0),
             "n_chrX_hemizygotes": hemizygous,
             "n_hom_probands": hom,
             "n_het_probands": het,
@@ -210,6 +230,7 @@ def generate_per_gene_df(
     intersection_counts: IntersectionCounts | None = None,
     *,
     summarize: Callable[[FamilySheets], GeneSummary],
+    gene_panel: Collection[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Write Excel and return the all-family and undiagnosed variant and gene frames.
 
@@ -235,6 +256,8 @@ def generate_per_gene_df(
     if selected:
         _add_undiagnosed_counts(stats, subset_stats)
     per_gene = _statistics_frame(stats)
+    if gene_panel is not None:
+        per_gene.insert(1, "in_panel", per_gene["Gene"].isin(gene_panel))
     if selected:
         # Place each subset count immediately after its all-family counterpart.
         columns = []
@@ -252,5 +275,9 @@ def generate_per_gene_df(
     print(f"Per-gene statistics saved to {output}")
 
     if selected:
-        _mark_undiagnosed_variants(variants, subset)
+        if subset.empty:
+            # Filtering can leave selected families without variant columns to match.
+            variants["undiagnosed_variant"] = False
+        else:
+            _mark_undiagnosed_variants(variants, subset)
     return variants, per_gene, subset, subset_frame

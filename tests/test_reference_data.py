@@ -21,7 +21,6 @@ import sys
 from vase_ui import cli
 assert 'pandas' not in sys.modules
 import run_vase_ui
-import process_multisample_sheet
 import make_go_enrichments
 from vase_ui import reference_data as ref
 from vase_ui.plots import cohort, common, ideogram, quality_control

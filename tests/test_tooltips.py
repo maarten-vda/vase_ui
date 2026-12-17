@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from process_multisample_sheet import dataframe_to_html_table
+from vase_ui.reports.html import dataframe_to_html_table
 from vase_ui.reports.tooltips import get_column_tooltip
 
 

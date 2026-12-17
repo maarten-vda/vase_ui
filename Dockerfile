@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir \
 COPY --from=data /data /app/data
 COPY . .
 
-RUN printf '%s\n' '#!/bin/sh' 'exec python /app/process_multisample_sheet.py "$@"' \
+RUN printf '%s\n' '#!/bin/sh' 'exec python /app/run_vase_ui.py "$@"' \
       > /usr/local/bin/vase_ui \
  && chmod +x /usr/local/bin/vase_ui
 

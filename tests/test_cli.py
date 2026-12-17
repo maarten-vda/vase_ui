@@ -1,4 +1,4 @@
-"""Exercise both Python entry points from outside the source checkout."""
+"""Exercise the report CLI from outside the source checkout."""
 
 import os
 from pathlib import Path
@@ -11,8 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "test_data"
-ENTRY_POINT = "run_vase_ui.py"
-LEGACY_ENTRY_POINT = "process_multisample_sheet.py"
+ENTRY_POINT = ROOT / "run_vase_ui.py"
 
 
 class CommandLineTests(unittest.TestCase):
@@ -21,7 +20,7 @@ class CommandLineTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.cwd = Path(folder.name)
 
-    def run_cli(self, script, *args):
+    def run_cli(self, *args):
         env = os.environ.copy()
         env.pop("PYTHONPATH", None)
         env.update(
@@ -30,7 +29,7 @@ class CommandLineTests(unittest.TestCase):
             MPLCONFIGDIR=str(self.cwd / "matplotlib"),
         )
         return subprocess.run(
-            [sys.executable, ROOT / script, *args],
+            [sys.executable, ENTRY_POINT, *args],
             cwd=self.cwd,
             env=env,
             capture_output=True,
@@ -39,17 +38,15 @@ class CommandLineTests(unittest.TestCase):
         )
 
     def test_help_names_the_invoked_script_and_lists_all_options(self):
-        for script in (ENTRY_POINT, LEGACY_ENTRY_POINT):
-            with self.subTest(script=script):
-                result = self.run_cli(script, "--help")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(f"usage: {script}", result.stdout)
-                for option in (
-                    "--input", "--ped", "--output", "--panel", "--panel_path",
-                    "--undiagnosed", "--go_scores", "--make_go_enrichments",
-                    "--plots", "--no-reports",
-                ):
-                    self.assertIn(option, result.stdout.split())
+        result = self.run_cli("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"usage: {ENTRY_POINT.name}", result.stdout)
+        for option in (
+            "--input", "--ped", "--output", "--panel", "--panel-filter",
+            "--undiagnosed", "--go_scores", "--make_go_enrichments",
+            "--plots", "--no-reports",
+        ):
+            self.assertIn(option, result.stdout.split())
 
     def test_invalid_arguments_are_rejected_before_opening_files(self):
         paths = ("--input", "missing.xlsx", "--ped", "missing.ped")
@@ -58,7 +55,10 @@ class CommandLineTests(unittest.TestCase):
             ((*paths, "--plots", "unknown"), "invalid choice"),
             (("--input", "a.xlsx,b.xlsx", "--ped", "a.ped,"), "--ped must be a comma-separated list"),
             (("--input", "one/a.xlsx,two/a.xlsx", "--ped", "a,b"), "duplicate output names"),
-            ((*paths, "--panel", "--panel_path", "genes.txt"), "Cannot use both --panel"),
+            ((*paths, "--panel"), "argument --panel: expected one argument"),
+            ((*paths, "--panel-filter"), "--panel-filter requires --panel"),
+            ((*paths, "--panel_path", "genes.txt"), "unrecognized arguments: --panel_path"),
+            ((*paths, "--panel-path", "genes.txt"), "unrecognized arguments: --panel-path"),
             (
                 (*paths, "--go_scores", "go.tsv", "--make_go_enrichments", "genes.tsv"),
                 "--go_scores and --make_go_enrichments cannot be used together",
@@ -66,14 +66,13 @@ class CommandLineTests(unittest.TestCase):
         ]
         for args, message in cases:
             with self.subTest(args=args):
-                result = self.run_cli(ENTRY_POINT, *args)
+                result = self.run_cli(*args)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
 
-    def test_legacy_script_forwards_workbook_failure(self):
+    def test_missing_workbook_reports_an_error(self):
         result = self.run_cli(
-            LEGACY_ENTRY_POINT,
             "--input", "missing workbook.xlsx",
             "--ped", DATA / "tooltip_annotations.ped",
             "--no-reports",
@@ -94,15 +93,12 @@ class CommandLineTests(unittest.TestCase):
             for figure in ("ideogram", "read_depth")
             for extension in ("svg", "pdf", "png")
         }
-        for script in (ENTRY_POINT, LEGACY_ENTRY_POINT):
-            with self.subTest(script=script):
-                output = Path("analysis results") / Path(script).stem
-                result = self.run_cli(
-                    script,
-                    "--input", workbook,
-                    "--ped", pedigree,
-                    "--output", output,
-                    "--no-reports",
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual({path.name for path in (self.cwd / output).iterdir()}, expected)
+        output = Path("analysis results") / "cohort"
+        result = self.run_cli(
+            "--input", workbook,
+            "--ped", pedigree,
+            "--output", output,
+            "--no-reports",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({path.name for path in (self.cwd / output).iterdir()}, expected)

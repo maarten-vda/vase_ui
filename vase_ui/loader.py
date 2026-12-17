@@ -4,7 +4,6 @@ from collections.abc import Collection
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
 import pandas as pd
 
@@ -62,7 +61,7 @@ def read_ids(path: str | Path) -> frozenset[str]:
 def load_gene_panel(
     use_default: bool | None, panel_path: str | Path | None
 ) -> Collection[str] | None:
-    """Return None for disabled filtering, keeping an empty custom panel distinct."""
+    """Load a custom or built-in panel for Python callers, preserving empty panels."""
     if panel_path:
         return read_ids(panel_path)
     return DEFAULT_GENE_PANEL if use_default else None
@@ -81,19 +80,19 @@ def filter_families(
 
 
 def load_go_scores(
-    scores_path: str | Path | None, enrichment_input: str | Path | None
+    scores_path: str | Path | None,
+    enrichment_input: str | Path | None,
+    output_directory: str | Path | None = None,
 ) -> pd.DataFrame | None:
-    """Read the current invocation's supplied or locally generated GO scores."""
+    """Read supplied scores or generate one reusable TSV for all input workbooks."""
     if enrichment_input:
         script = Path(__file__).resolve().parents[1] / "make_go_enrichments.py"
-        with tempfile.TemporaryDirectory() as directory:
-            generated = Path(directory) / "go_scores.tsv"
-            subprocess.run(
-                [sys.executable, str(script), "--input", str(enrichment_input),
-                 "--output", str(generated)],
-                check=True,
-            )
-            return pd.read_csv(generated, sep="\t")
+        scores_path = Path(output_directory or ".") / "go_enrichment_scores.tsv"
+        subprocess.run(
+            [sys.executable, str(script), "--input", str(enrichment_input),
+             "--output", str(scores_path)],
+            check=True,
+        )
     if scores_path:
         return pd.read_csv(scores_path, sep="\t")
     return None
@@ -105,7 +104,7 @@ def load_report(
     output_prefix: str | Path,
     options: ReportOptions,
 ) -> VaseReport | None:
-    """Pair one workbook with its PED and filter before plotting or grouping."""
+    """Pair one workbook with its PED and apply any requested filter before plotting."""
     pedigree = load_pedigree(ped_path)
     families = load_and_process_vase_report(input_path)
     if families is None:
@@ -114,7 +113,7 @@ def load_report(
         input_path=Path(input_path),
         output_prefix=Path(output_prefix),
         pedigree=pedigree,
-        families=filter_families(families, options.gene_panel),
+        families=filter_families(families, options.gene_panel) if options.panel_filter else families,
         options=options,
     )
 
@@ -122,8 +121,9 @@ def load_report(
 def group_variants(df: pd.DataFrame) -> pd.DataFrame:
     """Collapse transcript rows for reports after plotting the ungrouped variants."""
     def aggregate(values: pd.Series) -> object:
-        if values.name == "INHERITANCE":
-            return ",".join(sorted(set(values.dropna())))
+        if values.name in {"INHERITANCE", "CLIN_SIG"}:
+            # A site can have a model or ClinVar annotation on a later transcript.
+            return ",".join(sorted(set(values.dropna().map(str))))
         # The first transcript determines the value even when a later one has data.
         return values.iloc[0] if values.notnull().any() else None
 

@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pandas as pd
 
-import process_multisample_sheet
+from vase_ui.cohort_statistics import (
+    calculate_cohort_stats,
+    get_report_samples_by_family,
+    write_cohort_stats,
+)
+from vase_ui.gene_statistics import concatenate_dfs
 
 
 class CohortStatsTests(unittest.TestCase):
@@ -49,7 +54,7 @@ class CohortStatsTests(unittest.TestCase):
         )
 
         stats = dict(
-            process_multisample_sheet.calculate_cohort_stats(
+            calculate_cohort_stats(
                 self.ped, self.report_samples, variants, x_genes={"XGENE"}
             )
         )
@@ -90,9 +95,7 @@ class CohortStatsTests(unittest.TestCase):
         )
 
         stats = dict(
-            process_multisample_sheet.calculate_cohort_stats(
-                self.ped, self.report_samples, variants
-            )
+            calculate_cohort_stats(self.ped, self.report_samples, variants)
         )
 
         self.assertEqual(stats["Number of unique variants"], 3)
@@ -120,7 +123,7 @@ class CohortStatsTests(unittest.TestCase):
             columns=["chrom", "pos", "ref", "alts", "Gene", "P2", "P2%raw"],
         )
 
-        concatenated, _, _, _ = process_multisample_sheet.concatenate_dfs(
+        concatenated, _, _, _ = concatenate_dfs(
             {"F1": first_report, "F2": haploid_first_report},
             proband_ids={"P1", "P2"},
             male_probands={"P1", "P2"},
@@ -132,7 +135,7 @@ class CohortStatsTests(unittest.TestCase):
             },
         )
         stats = dict(
-            process_multisample_sheet.calculate_cohort_stats(
+            calculate_cohort_stats(
                 ped, {"F1": {"P1"}, "F2": {"P2"}}, concatenated, x_genes={"XGENE"}
             )
         )
@@ -151,7 +154,7 @@ class CohortStatsTests(unittest.TestCase):
             "F2": pd.DataFrame(columns=["P2", "D2"]),
         }
 
-        samples = process_multisample_sheet.get_report_samples_by_family(sheets, self.ped)
+        samples = get_report_samples_by_family(sheets, self.ped)
 
         self.assertEqual(samples["F1"], {"P1", "D1", "M1"})
         self.assertEqual(samples["F2"], {"P2", "D2"})
@@ -159,9 +162,7 @@ class CohortStatsTests(unittest.TestCase):
     def test_writes_two_column_tsv(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "stats.tsv"
-            process_multisample_sheet.write_cohort_stats(
-                self.ped, self.report_samples, pd.DataFrame(), output_path
-            )
+            write_cohort_stats(self.ped, self.report_samples, pd.DataFrame(), output_path)
 
             output = pd.read_csv(output_path, sep="\t")
 

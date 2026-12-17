@@ -81,9 +81,20 @@ def carrier_figures(
             [sum(c.values()) for c in by_sample.values()],
             'Variant burden', 'Variants per proband', 'Probands',
         )
-        yield COHORT, 'recurrence', histogram(
-            list(carriers.values()), 'Variant recurrence', 'Carrier probands per variant'
+        recurrence = histogram(
+            list(carriers.values()), 'Variant recurrence', 'Carrier probands per variant',
+            'Variants (log scale)',
         )
+        ax = recurrence.axes[0]
+        peak = int(max(bar.get_height() for bar in ax.patches))
+        ax.set_yscale('log')
+        # Leave room below one for singleton bins, with only whole-count labels.
+        if peak < 100:
+            ax.set_yticks([1, 2, 5, 10, 20, 50, 100])
+        ax.set_ylim(.5, peak * 1.25)
+        ax.yaxis.set_major_formatter('{x:,.0f}')
+        ax.yaxis.set_minor_formatter('')
+        yield COHORT, 'recurrence', recurrence
         yield COHORT, 'top_genes', categories(
             {gene: len(samples) for gene, samples in gene_carriers.items()},
             'Genes by number of carrier probands', 'Distinct probands',

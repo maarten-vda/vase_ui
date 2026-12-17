@@ -18,6 +18,7 @@ class ReportOptions:
     gene_panel: Collection[str] | None = None
     undiagnosed_ids: frozenset[str] | None = None
     go_scores: pd.DataFrame | None = None
+    panel_filter: bool = False
 
 
 @dataclass(slots=True, eq=False)

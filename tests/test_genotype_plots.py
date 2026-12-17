@@ -1,8 +1,11 @@
 import unittest
 
+import numpy as np
 import pandas as pd
 
-from vase_ui.plots.quality_control import Carrier, carrier_calls, carrier_depths
+from vase_ui.plots.quality_control import (
+    Carrier, carrier_calls, carrier_depths, quality_figures, variant_quality,
+)
 
 
 def worksheet(rows):
@@ -12,6 +15,24 @@ def worksheet(rows):
 
 
 class GenotypePlotTests(unittest.TestCase):
+    def test_only_variant_quality_uses_five_point_bins_and_caps_high_scores(self):
+        scores = np.array([0, 4.99, 5, 9995, 10_000, 11_234, np.nan, np.inf])
+        figure = variant_quality(scores)
+        axis = figure.axes[0]
+        self.assertEqual(axis.get_xlim(), (0, 10_000))
+        bins = axis.patches[0].get_data()
+        np.testing.assert_array_equal(bins.edges, np.arange(0, 10_001, 5))
+        self.assertEqual(bins.values[:2].tolist(), [2, 1])
+        self.assertEqual(bins.values[-1], 3)
+        self.assertEqual(bins.values.sum(), 6)
+        self.assertIn("1 above 10,000 in final bin", figure.texts[1].get_text())
+        self.assertEqual(scores[5], 11_234)
+        self.assertIsNone(variant_quality(np.array([np.nan, np.inf])))
+
+        _, name, genotype = next(quality_figures([98, 99], [], []))
+        self.assertEqual(name, "genotype_quality")
+        self.assertEqual([bar.get_height() for bar in genotype.axes[0].patches], [1, 1])
+
     def test_duplicate_format_fields_use_last_supplied_sample_field(self):
         rows = worksheet([
             (1, "GT:DP:GT:DP:AD:AD:GQ:GQ", "0/0:5:0|2:12:5,1,2:9,1,3:0:6.5"),

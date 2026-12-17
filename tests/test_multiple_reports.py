@@ -101,7 +101,10 @@ class MultipleReportTests(unittest.TestCase):
         stats_pedigrees = []
         stats_paths = []
 
-        def fake_generate_per_gene_df(families, selected, output, intersections, *, summarize):
+        def fake_generate_per_gene_df(
+            families, selected, output, intersections, *, summarize, gene_panel
+        ):
+            self.assertIsNone(gene_panel)
             self.assertEqual(summarize.keywords["proband_ids"], {"P1"} if "F1" in families else {"P2"})
             self.assertIsNone(summarize.keywords["go_enrichments_df"])
             generated_intersections.append((output, intersections))

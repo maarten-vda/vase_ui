@@ -1,359 +1,217 @@
+"""Generate GO similarity scores from a headerless gene and proband count TSV."""
+
 import argparse
-import sys
-import pandas as pd
-import numpy as np
-import json
-import requests
-from scipy.stats import rankdata
-import ast
+from collections import Counter
+from collections.abc import Mapping, Sequence
 import gzip
+import json
 from pathlib import Path
 
-data_dir = Path(__file__).resolve().parent / "data"
-gene_dict = ast.literal_eval((data_dir / "hs_gene_to_uniprot.json").read_text())
+import pandas as pd
+
+from vase_ui.reference_data import DATA_DIR, load_gene_map, uniprot_from_gene_name
 
 
-'''
-This script makes TSVs with the number of times a go term is found in known MPD disease genes 
-scaled by the number of probands where the gene is causative.
-Input for this is genes_found_protein_only.tsv, goa_human.gaf (https://current.geneontology.org/annotations/goa_human.gaf.gz), and go.json (https://purl.obolibrary.org/obo/go.json)
-'''
+# The order of the three GO aspects determines the order of the TSV columns.
+_ASPECTS = ("F", "P", "C")
+TermGroups = dict[str, list[str]]
+CountTables = tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]
 
 
-''' This section is for helper functions '''
+def preload_goa(goa_filepath: str | Path) -> pd.DataFrame:
+    """Read the compressed GAF, retaining the historical first-record exclusion."""
+    with gzip.open(goa_filepath, "rt", encoding="utf-8") as file:
+        records = (line.strip().split("\t") for line in file if not line.startswith("!"))
+        next(records, None)
+        return pd.DataFrame(records)
 
-def preload_goa(goa_filepath):
-    ''' This function loads the GO annotations (GOA) file into a pd df'''
-    with gzip.open(goa_filepath, 'rt', encoding='utf-8') as file:
-        filtered_lines = [line for line in file if not line.startswith('!')]
-        data = [line.strip().split('\t') for line in filtered_lines]
-        data = pd.DataFrame(data[1:])
-        return(data)
 
-def preprocess_json(json_file):
-    """
-    Preprocess the JSON file into a dictionary mapping IDs to their 'lbl' values (ie the terms themselves).
-    """
-    with open(json_file, 'r') as file:
+def preprocess_json(json_file: str | Path) -> dict[str, str]:
+    """Index ontology labels by the GO identifiers in the node URLs."""
+    with open(json_file, encoding="utf-8") as file:
         data = json.load(file)
-    
-    id_to_lbl = {}
+
+    labels = {}
     for graph in data.get("graphs", []):
         for node in graph.get("nodes", []):
-            node_id = node.get("id")
-            go_id = node_id.split("/")[-1]
-            go_id = go_id.replace("_", ":")
-            lbl = node.get("lbl")
-            if go_id and lbl:
-                id_to_lbl[go_id] = lbl
+            go_id = node["id"].rsplit("/", 1)[-1].replace("_", ":")
+            label = node.get("lbl")
+            if go_id and label:
+                labels[go_id] = label
+    return labels
 
-    return id_to_lbl
 
-def flatten_dict_to_tsv(nested_dict, output_filepath):
-    ''' This function converts a nested dict to a TSV file and normalises the enrichment scores with ECDF'''
-    
-    rows = []
-    for outer_key, inner_dict in nested_dict.items():
-        row = [outer_key]
-        for inner_key in inner_dict:
-            row.append(inner_dict[inner_key])
-        rows.append(row)
-    df = pd.DataFrame(rows, columns=['Key'] + list(next(iter(nested_dict.values())).keys()))
-    
-    # Calculate percentile ranks for F, P, and C enrichment scores - this is mapping to ECDF
-    df['F_enrichment_norm'] = rankdata(df['F_enrichment'], method='min') / len(df)  # Normalized F enrichment
-    df['P_enrichment_norm'] = rankdata(df['P_enrichment'], method='min') / len(df)  # Normalized P enrichment
-    df['C_enrichment_norm'] = rankdata(df['C_enrichment'], method='min') / len(df)  # Normalized C enrichment
+def flatten_dict_to_tsv(
+    nested_dict: Mapping[str, Mapping[str, object]], output_filepath: str | Path
+) -> None:
+    """Write raw scores and percentile ranks, using the minimum rank for ties."""
+    from scipy.stats import rankdata
 
-    df.to_csv(output_filepath, sep='\t', index=False)
+    columns = ["Key", *next(iter(nested_dict.values()))]
+    rows = ([accession, *fields.values()] for accession, fields in nested_dict.items())
+    df = pd.DataFrame(rows, columns=columns)
+    for aspect in _ASPECTS:
+        column = f"{aspect}_enrichment"
+        df[f"{column}_norm"] = rankdata(df[column], method="min") / len(df)
+    df.to_csv(output_filepath, sep="\t", index=False)
 
-def uniprot_from_gene_name(gene_name):
-    """
-    Query UniProt for a given gene name and return the first UniProt ID
-    """
-    url = "https://rest.uniprot.org/uniprotkb/search"
-    params = {
-        "query": f"reviewed:true AND organism_id:9606 AND gene:{gene_name}",
-        "format": "tsv"
+
+def get_go_terms(goa_data: pd.DataFrame, uniprot_id: str) -> TermGroups:
+    """Collect distinct GO IDs for one causative gene's UniProt accession."""
+    matches = goa_data[goa_data.iloc[:, 1] == uniprot_id]
+    return {
+        aspect: list(set(matches.loc[matches.iloc[:, 8] == aspect, 4].tolist()))
+        for aspect in _ASPECTS
     }
-    headers = {
-        "Accept": "text/plain; format=tsv"
-    }
-    
-    try:
-        response = requests.get(url, params=params, headers=headers)
-        response.raise_for_status()
-        
-        lines = response.text.strip().split('\n')
-        if len(lines) >= 2:  # Header + at least one data row
-            # Split by tab and get first column (UniProt ID)
-            uniprot_id = lines[1].split('\t')[0]
-            return uniprot_id
-        else:
-            return ''
-            
-    except requests.RequestException as e:
-        print(f"Error querying UniProt for {gene_name}: {e}", file=sys.stderr)
-        return ''
 
 
-''' This section is for data processing functions '''
-# For get_go_terms and translate_go_terms there is an optimized version as well but both are required, the prior for add_go_to_tsv and the latter for make_enrichment_scores_tsv. Different scope of both functions.
-
-def get_go_terms(goa_data, uniprot_id):
-    ''' 
-    This grabs GO terms for a given uniprot ID from the GOA dataframe. 
-    This scope of this function is per uniprot ID, which is why get_go_terms_optimized exists as well. 
-    '''
-
-    filtered_data = goa_data[goa_data.iloc[:, 1] == uniprot_id]
-
-    go_f = filtered_data[filtered_data.iloc[:, 8] == "F"]
-    go_p = filtered_data[filtered_data.iloc[:, 8] == "P"]
-    go_c = filtered_data[filtered_data.iloc[:, 8] == "C"]
-
-    go_f_id = list(set(go_f[4].tolist()))
-    go_p_id = list(set(go_p[4].tolist()))
-    go_c_id = list(set(go_c[4].tolist()))
-
-    go_dict = {"F": go_f_id, "P": go_p_id, "C": go_c_id}    
-
-    return (go_dict)
-
-def translate_go_terms(goa_dict, go_dict):
-    #Translate GO IDs into the actual GO terms
-    ''' 
-    This grabs GO terms for the corresponding ID from the dataframes. 
-    This scope of this function is per uniprot ID, which is why translate_go_terms exists as well. Both are needed. 
-    '''
-    goa_dict["F_lbl"] = []
-    goa_dict["P_lbl"] = []
-    goa_dict["C_lbl"] = []
-    for key, value in goa_dict.items():
-        if key == "F":
-            for go_id in value:
-                go_lbl = go_dict[go_id]
-                goa_dict["F_lbl"].append(go_lbl)
-        elif key == "P":
-            for go_id in value:
-                go_lbl = go_dict[go_id]
-                goa_dict["P_lbl"].append(go_lbl)
-        elif key == "C":
-            for go_id in value:
-                go_lbl = go_dict[go_id]
-                goa_dict["C_lbl"].append(go_lbl)
+def translate_go_terms(goa_dict: TermGroups, go_dict: Mapping[str, str]) -> TermGroups:
+    """Attach labels, requiring a known label for every causative gene term."""
+    for aspect in _ASPECTS:
+        goa_dict[f"{aspect}_lbl"] = [go_dict[term] for term in goa_dict.get(aspect, ())]
     return goa_dict
 
-def add_uniprot_ids(df, gene_dict):
-    ''' This function adds a column of uniprot IDs based on the gene symbol in col 0'''
-    df[2] = ''
-    for index, row in df.iterrows():
-        gene_name = row.iloc[0]
-        uniprot_id = gene_dict[gene_name] if gene_name in gene_dict else uniprot_from_gene_name(gene_name)
-        df.at[index, 2] = uniprot_id
+
+def add_uniprot_ids(df: pd.DataFrame, gene_dict: Mapping[str, str]) -> pd.DataFrame:
+    """Add accessions to the input counts, looking up only unmapped genes."""
+    df[2] = [
+        gene_dict[gene] if gene in gene_dict else uniprot_from_gene_name(gene)
+        for gene in df.iloc[:, 0]
+    ]
     return df
 
-def get_go_terms_optimized(goa_data):
-    ''' 
-    This grabs GO IDs for all uniprot IDs. 
-    This scope of this function is for multiple uniprot IDs, which is why get_go_terms exists as well. Both are needed. 
-    '''
-    grouped = goa_data.groupby(goa_data.columns[1])  # Group by UniProt ID (column 1)
-    uniprot_go_dict = {}
-    for uniprot_id, group in grouped:
-        go_f = group[group.iloc[:, 8] == "F"].iloc[:, 4].unique().tolist()
-        go_p = group[group.iloc[:, 8] == "P"].iloc[:, 4].unique().tolist()
-        go_c = group[group.iloc[:, 8] == "C"].iloc[:, 4].unique().tolist()
-        uniprot_go_dict[uniprot_id] = {"F": go_f, "P": go_p, "C": go_c}
+
+def get_go_terms_optimized(goa_data: pd.DataFrame) -> dict[str, TermGroups]:
+    """Group background terms by accession, preserving their first occurrence order."""
+    return {
+        accession: {
+            aspect: group.loc[group.iloc[:, 8] == aspect].iloc[:, 4].unique().tolist()
+            for aspect in _ASPECTS
+        }
+        for accession, group in goa_data.groupby(goa_data.columns[1])
+    }
+
+
+def translate_go_terms_optimized(
+    uniprot_go_dict: dict[str, TermGroups], go_json_data: Mapping[str, str]
+) -> dict[str, TermGroups]:
+    """Attach background labels, retaining unknown terms in the score denominator."""
+    for groups in uniprot_go_dict.values():
+        for aspect in _ASPECTS:
+            groups[f"{aspect}_lbl"] = [go_json_data.get(term, "Unknown") for term in groups[aspect]]
     return uniprot_go_dict
 
-def translate_go_terms_optimized(uniprot_go_dict, go_json_data):
-    ''' 
-    This grabs GO terms for all uniprot IDs. 
-    This scope of this function is for multiple uniprot IDs, which is why translate_go_terms exists as well. Both are needed. 
-    '''
-    for uniprot_id, go_dict in uniprot_go_dict.items():
-        for category in ["F", "P", "C"]:
-            go_ids = go_dict[category]
-            go_labels = [go_json_data.get(go_id, "Unknown") for go_id in go_ids]
-            go_dict[f"{category}_lbl"] = go_labels
-    return uniprot_go_dict
 
-def get_global_counts(uniprot_go_dict):
-    '''
-    This function takes the uniprot_go_dict outputted by uniprot_to_go_list_optimized and returns the global frequency of GO terms split by F, P and C.
-    '''
-
-    global_counts = {"F": {}, "P": {}, "C": {}}
-    uniprot_count = len(uniprot_go_dict)
-    for uniprot_id, go_dict in uniprot_go_dict.items():
-        for go_lbl, go_list in go_dict.items():
-            if go_lbl in ["F", "P", "C"]:
-                for go_id in go_list:
-                    if go_id in global_counts[go_lbl]:
-                        global_counts[go_lbl][go_id] += 1
-                    else:
-                        global_counts[go_lbl][go_id] = 1
-
-    # Normalise the counts by the number of genes
-    for go_lbl in global_counts.keys():
-        for go_id in global_counts[go_lbl].keys():
-            global_counts[go_lbl][go_id] = global_counts[go_lbl][go_id] / uniprot_count
-
-    return global_counts
-
-def get_go_scaled_count(score_df, go_id_list, global_freqs, go_set):
-
-    '''
-    This function takes a GO ID, gets the score from the score_df.
-    '''
-
-    cumulative_score = 0
-    for go_id in go_id_list:
-        row = score_df[score_df.iloc[:, 0] == go_id]
-        if not row.empty:
-            scaled_count_value = row['Count'].iloc[0]
-            background_freq = global_freqs[go_set][go_id]
-            weighted_score = scaled_count_value / background_freq
-        elif row.empty:
-            weighted_score = 0
-        cumulative_score += weighted_score
-
-    return cumulative_score
+def get_global_counts(uniprot_go_dict: Mapping[str, TermGroups]) -> dict[str, dict[str, float]]:
+    """Calculate the fraction of background proteins annotated with each GO term."""
+    frequencies = {}
+    for aspect in _ASPECTS:
+        counts = Counter(term for groups in uniprot_go_dict.values() for term in groups.get(aspect, ()))
+        frequencies[aspect] = {term: n / len(uniprot_go_dict) for term, n in counts.items()}
+    return frequencies
 
 
+def get_go_scaled_count(
+    score_df: pd.DataFrame,
+    go_id_list: Sequence[str],
+    global_freqs: Mapping[str, Mapping[str, float]],
+    go_set: str,
+) -> float:
+    """Sum proband counts divided by background frequency for matching terms."""
+    score = 0
+    for term in go_id_list:
+        rows = score_df[score_df.iloc[:, 0] == term]
+        if not rows.empty:
+            score += rows["Count"].iloc[0] / global_freqs[go_set][term]
+    return score
 
-''' This section is for main functions '''
 
-def make_enrichment_scores_tsv(F_data, P_data, C_data, output_filepath, goa_filepath, go_json_filepath):
-    # This needs to iterate through all genes in GO
-    goa_data = preload_goa(goa_filepath)
-    go_json_data = preprocess_json(go_json_filepath)
-    uniprot_go_dict = get_go_terms_optimized(goa_data)
-    uniprot_go_dict = translate_go_terms_optimized(uniprot_go_dict, go_json_data)
-    global_freqs = get_global_counts(uniprot_go_dict)
-
+def _write_scores(
+    counts: CountTables,
+    output_filepath: str | Path,
+    annotations: pd.DataFrame,
+    labels: Mapping[str, str],
+) -> None:
+    terms = get_go_terms_optimized(annotations)
+    translate_go_terms_optimized(terms, labels)
+    frequencies = get_global_counts(terms)
     print("Calculating GO term similarity scores...")
-    # Iterate through each uniprot_id in the dictionary and calculate the enrichment score for each of P, F, C
+    records = {}
+    for accession, groups in terms.items():
+        record: dict[str, object] = dict(groups)
+        for aspect, table in zip(_ASPECTS, counts, strict=True):
+            ids = groups[aspect]
+            total = get_go_scaled_count(table, ids, frequencies, aspect)
+            record[f"{aspect}_enrichment"] = total / len(ids) if ids else 0
+        records[accession] = record
+    flatten_dict_to_tsv(records, output_filepath)
+    print(f"Saved enrichment scores to {output_filepath}")
 
-    for index, key in enumerate(uniprot_go_dict.keys()):  # Iterate through all uniprot IDs in GO
-        for go_lbl, go_id_list in uniprot_go_dict[key].items(): # Iterate through all GO terms for the uniprot ID
-            num_go_terms = len(go_id_list)
-            if go_lbl == "F":
-                score = get_go_scaled_count(F_data, go_id_list, global_freqs, "F")
-                if num_go_terms > 0:
-                    F_enrichment = score / num_go_terms
-                else:
-                    F_enrichment = 0    
-            elif go_lbl == "P":
-                score = get_go_scaled_count(P_data, go_id_list, global_freqs, "P")
-                if num_go_terms > 0:
-                    P_enrichment = score / num_go_terms
-                else:
-                    P_enrichment = 0
-            elif go_lbl == "C":
-                score = get_go_scaled_count(C_data, go_id_list, global_freqs, "C")
-                if num_go_terms > 0:
-                    C_enrichment = score / num_go_terms
-                else:
-                    C_enrichment = 0
-        uniprot_go_dict[key]["F_enrichment"] = F_enrichment
-        uniprot_go_dict[key]["P_enrichment"] = P_enrichment
-        uniprot_go_dict[key]["C_enrichment"] = C_enrichment
-    
-    # Flatten the dictionary to a TSV
-    flatten_dict_to_tsv(uniprot_go_dict, output_filepath)
 
-    return(print(f"Saved enrichment scores to {output_filepath}"))
-  
-def add_go_to_tsv(goa_filepath, gene_proband_df, go_json_filepath, output_file):
+def make_enrichment_scores_tsv(
+    F_data: pd.DataFrame,
+    P_data: pd.DataFrame,
+    C_data: pd.DataFrame,
+    output_filepath: str | Path,
+    goa_filepath: str | Path,
+    go_json_filepath: str | Path,
+) -> None:
+    """Score all background proteins using previously calculated term counts."""
+    _write_scores(
+        (F_data, P_data, C_data), output_filepath,
+        preload_goa(goa_filepath), preprocess_json(go_json_filepath),
+    )
 
+
+def _count_terms(
+    genes: pd.DataFrame, annotations: pd.DataFrame, labels: Mapping[str, str]
+) -> CountTables:
+    """Annotate causative genes and weight each distinct term by the proband count."""
     print("Calculating per-GO term weights...")
+    counts = {aspect: Counter() for aspect in _ASPECTS}
+    for index, row in genes.iterrows():
+        groups = translate_go_terms(get_go_terms(annotations, row[2]), labels)
+        for column, terms in groups.items():
+            genes.at[index, column] = str(terms)
+        for aspect in _ASPECTS:
+            # Preserve the blank count row historically produced for an empty list.
+            for term in groups[aspect] or [""]:
+                counts[aspect][term] += row[1]
 
-    # Iterate over the tsv file and add the GO terms to the last columns
-    goa_data = preload_goa(goa_filepath)
-    go_json_data = preprocess_json(go_json_filepath)
-    
-    # Iterate through each row in the DataFrame
-    for index, row in gene_proband_df.iterrows():
-        uniprot_id = row[2] 
+    def count_table(aspect: str) -> pd.DataFrame:
+        table = pd.DataFrame(counts[aspect].items(), columns=["GO_ID", "Count"])
+        table.insert(1, "GO_Term", table["GO_ID"].map(labels))
+        return table
 
-        # Get the GO terms dictionary for the current uniprot_id
-        goa_dict = get_go_terms(goa_data, uniprot_id)
-        
-        # Translate the GO terms into labels using the provided function
-        translated_go_terms_dict = translate_go_terms(goa_dict, go_json_data)
-        
-        # Extract values for the keys "F", "P", "C", "F_lbl", "P_lbl", "C_lbl"
-        gene_proband_df.at[index, 'F'] = str(translated_go_terms_dict["F"])
-        gene_proband_df.at[index, 'P'] = str(translated_go_terms_dict["P"])
-        gene_proband_df.at[index, 'C'] = str(translated_go_terms_dict["C"])
-        gene_proband_df.at[index, 'F_lbl'] = str(translated_go_terms_dict["F_lbl"])
-        gene_proband_df.at[index, 'P_lbl'] = str(translated_go_terms_dict["P_lbl"])
-        gene_proband_df.at[index, 'C_lbl'] = str(translated_go_terms_dict["C_lbl"])
-
-    F_counts = {}
-    P_counts = {}
-    C_counts = {}
-    for index, row in gene_proband_df.iterrows():
-        F = row['F']
-        P = row['P']
-        C = row['C']
-        n_probands = row[1]
-        F = F.replace("[", "").replace("]", "").replace("'", "").split(", ")
-        P = P.replace("[", "").replace("]", "").replace("'", "").split(", ")
-        C = C.replace("[", "").replace("]", "").replace("'", "").split(", ")
-        ## This is when its weighted by the number of probands with the variant in that gene, make it +=1 for just per gene
-        for go_id in F:
-            if go_id in F_counts:
-                F_counts[go_id] += n_probands
-            else:
-                F_counts[go_id] = n_probands
-        for go_id in P:
-            if go_id in P_counts:
-                P_counts[go_id] += n_probands
-            else:
-                P_counts[go_id] = n_probands
-        for go_id in C:
-            if go_id in C_counts:
-                C_counts[go_id] += n_probands
-            else:
-                C_counts[go_id] = n_probands
-    
-
-    ## Make the summed counts into a DataFrame
-    F_counts_df = pd.DataFrame(list(F_counts.items()), columns = ['GO_ID', 'Count'])
-    F_new_column_values = F_counts_df.iloc[:, 0].map(go_json_data)
-    F_counts_df.insert(1, 'GO_Term', F_new_column_values)
-
-    P_counts_df = pd.DataFrame(list(P_counts.items()), columns = ['GO_ID', 'Count'])
-    P_new_column_values = P_counts_df.iloc[:, 0].map(go_json_data)
-    P_counts_df.insert(1, 'GO_Term', P_new_column_values)
-
-    C_counts_df = pd.DataFrame(list(C_counts.items()), columns = ['GO_ID', 'Count'])
-    C_new_column_values = C_counts_df.iloc[:, 0].map(go_json_data)
-    C_counts_df.insert(1, 'GO_Term', C_new_column_values)
-
-    return F_counts_df, P_counts_df, C_counts_df
+    return count_table("F"), count_table("P"), count_table("C")
 
 
-def main():
-    # Set up argument parser
-    parser = argparse.ArgumentParser(description="Process gnomAD data and convert a semicolon-delimited string into a dictionary.")
-    parser.add_argument("--input", type=str, help="Path to genes_found_protein_only.tsv input file.")
-    parser.add_argument("--output", type=str, help="Path to output.")
-    parser.add_argument("--goa", type=str, default=str(data_dir / "goa_human.gaf.gz"), help="Path to the GO annotations file.")
-    parser.add_argument("--go", type=str, default=str(data_dir / "go.json"), help="Path to the GO terms JSON file.")
+def add_go_to_tsv(
+    goa_filepath: str | Path,
+    gene_proband_df: pd.DataFrame,
+    go_json_filepath: str | Path,
+    output_file: str | Path,
+) -> CountTables:
+    """Return the three count tables. The output_file argument is retained for callers."""
+    return _count_terms(gene_proband_df, preload_goa(goa_filepath), preprocess_json(go_json_filepath))
 
-    
-    # Parse the arguments
+
+def main() -> None:
+    """Load the GO references once for both weighting and scoring."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", help="Headerless TSV of gene symbols and proband counts")
+    parser.add_argument("--output", help="Path to the GO similarity score TSV")
+    parser.add_argument("--goa", default=str(DATA_DIR / "goa_human.gaf.gz"), help="Compressed GO annotations")
+    parser.add_argument("--go", default=str(DATA_DIR / "go.json"), help="GO ontology JSON")
     args = parser.parse_args()
-    global gene_dict
-    gene_proband_df = pd.read_csv(args.input, sep='\t', header=None)
-    gene_proband_uniprot_df = add_uniprot_ids(gene_proband_df, gene_dict)
-    F_counts_df, P_counts_df, C_counts_df = add_go_to_tsv(args.goa, gene_proband_uniprot_df, args.go, args.output)
 
-    make_enrichment_scores_tsv(F_counts_df, P_counts_df, C_counts_df, args.output, args.goa, args.go)
- 
+    genes = pd.read_csv(args.input, sep="\t", header=None)
+    add_uniprot_ids(genes, load_gene_map())
+    annotations = preload_goa(args.goa)
+    labels = preprocess_json(args.go)
+    counts = _count_terms(genes, annotations, labels)
+    _write_scores(counts, args.output, annotations, labels)
+
+
 if __name__ == "__main__":
     main()

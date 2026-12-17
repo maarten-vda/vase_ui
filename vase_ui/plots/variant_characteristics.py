@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from ..annotations import clinvar_labels
 from .common import CHAR, categories, histogram, labels
 
 if TYPE_CHECKING:
@@ -68,7 +69,10 @@ def variant_figures(
         if col not in rows:
             continue
         # A variant can contribute to several labels, but only once per label.
-        pairs = {(idx, label) for idx, value in rows[col].items() for label in labels(value)}
+        parse_labels = clinvar_labels if col == "CLIN_SIG" else labels
+        pairs = {(idx, label) for idx, value in rows[col].items() for label in parse_labels(value)}
         counts = Counter(label for _, label in pairs)
         completeness[title] = 100 * len({idx for idx, _ in pairs}) / len(unique_variants)
-        yield CHAR, col.lower(), categories(counts, title, "Distinct variants per label")
+        yield CHAR, col.lower(), categories(
+            counts, title, "Distinct variants per label", wrap_labels=col == "CLIN_SIG"
+        )

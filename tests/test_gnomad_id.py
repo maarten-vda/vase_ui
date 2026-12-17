@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-import process_multisample_sheet
+from vase_ui.annotations import make_hgvs_id
 
 
 class GnomadIdTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class GnomadIdTests(unittest.TestCase):
                 "CSQ": "unchanged annotation",
             }
         )
-        result = process_multisample_sheet.make_hgvs_id(row, proband_ids={"proband"})
+        result = make_hgvs_id(row, proband_ids={"proband"})
 
         self.assertEqual(result["gnomAD_ID"], "1-123-A-G")
         self.assertEqual(result["alts"], "C,G")
@@ -35,19 +35,19 @@ class GnomadIdTests(unittest.TestCase):
 
     def test_selects_first_alternate_allele_from_heterozygous_genotype(self):
         row = self.make_row(**{"proband%raw": "0/1:12,8,0"})
-        result = process_multisample_sheet.make_hgvs_id(row, proband_ids={"proband"})
+        result = make_hgvs_id(row, proband_ids={"proband"})
 
         self.assertEqual(result["gnomAD_ID"], "1-123-A-C")
 
     def test_reports_each_alt_index_called_across_proband_alleles(self):
         row = self.make_row(**{"proband%raw": "1/2:8,5,6"})
-        result = process_multisample_sheet.make_hgvs_id(row, proband_ids={"proband"})
+        result = make_hgvs_id(row, proband_ids={"proband"})
 
         self.assertEqual(result["gnomAD_ID"], "1-123-A-C,G")
 
     def test_keeps_all_alts_when_no_proband_alt_call_is_available(self):
         row = self.make_row(**{"proband%raw": "0/0:12,0,0"})
-        result = process_multisample_sheet.make_hgvs_id(row, proband_ids={"proband"})
+        result = make_hgvs_id(row, proband_ids={"proband"})
 
         self.assertEqual(result["gnomAD_ID"], "1-123-A-C,G")
 

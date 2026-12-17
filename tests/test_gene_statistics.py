@@ -75,6 +75,30 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["B"]["n_chrX_hemizygotes"], 1)
         self.assertEqual(stats["C"]["gene_length"], 0)
         self.assertEqual(stats["C"]["n_het_probands"], 0)
+        self.assertEqual(stats["C"]["n_clinvar_pathogenic"], 0)
+
+    def test_clinvar_counts_distinct_sites_with_exact_pathogenic_labels(self):
+        first = family_frame("P1", [("A", pos, "0/1") for pos in range(1, 7)])
+        first["Clinical Significance"] = [
+            " Pathogenic ", "likely_pathogenic", "Pathogenic / Likely_pathogenic",
+            "conflicting_interpretations_of_pathogenicity", "not pathogenic", None,
+        ]
+        second = family_frame("P2", [("A", 1, "0/1"), ("A", 7, "0/1"), ("B", 1, "0/1")])
+        second["Clinical Significance"] = [
+            "pathogenic", "pathogenic&likely_pathogenic", "Likely pathogenic",
+        ]
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "genes.xlsx"
+            generate_per_gene_df({"F1": first, "F2": second}, ["F1"], output, summarize=self.summarize)
+            genes = pd.read_excel(output, index_col="Gene")
+        self.assertEqual(genes["n_clinvar_pathogenic"].to_dict(), {"A": 4, "B": 1})
+        self.assertEqual(genes["n_clinvar_pathogenic_undiagnosed"].to_dict(), {"A": 3, "B": 0})
+
+    def test_clinvar_accepts_original_column_name(self):
+        self.sheets["F1"]["CLIN_SIG"] = ["pathogenic", ".", "benign"]
+        _, stats, _, _ = self.summarize(self.sheets)
+        self.assertEqual(stats["B"]["n_clinvar_pathogenic"], 1)
+        self.assertEqual(stats["A"]["n_clinvar_pathogenic"], 0)
 
     def test_first_go_match_zero_missing_and_unsupplied_scores(self):
         scores = pd.DataFrame({
@@ -93,6 +117,34 @@ class GeneStatisticsTests(unittest.TestCase):
         _, without_go, _, missing = self.summarize(self.sheets)
         self.assertEqual(without_go["A"]["mean_go_enrichment"], "N/A")
         self.assertEqual(missing, "")
+
+    def test_de_novo_counts_distinct_sites_and_calls_in_each_family_selection(self):
+        pedigree = pd.DataFrame(
+            [
+                ("F1", "P1", "D1", "M1", 2), ("F1", "D1", "0", "0", 1),
+                ("F1", "M1", "0", "0", 1), ("F2", "P2", "D2", "M2", 2),
+                ("F2", "D2", "0", "0", 1), ("F2", "M2", "0", "0", 1),
+            ],
+            columns=["family_id", "individual_id", "father_id", "mother_id", "affected"],
+        )
+        # The B site is de novo in both families. A is inherited, and C has a missing parent call.
+        for number, sheet in enumerate(self.sheets.values(), start=1):
+            for parent in (f"D{number}", f"M{number}"):
+                sheet[parent] = "Reference"
+                sheet[f"{parent}%raw"] = "0/0:20"
+        self.sheets["F1"].loc[1, "M1%raw"] = "0/1:20"
+        self.sheets["F2"].loc[1, "D2%raw"] = "./.:."
+        self.sheets["F1"] = pd.concat([self.sheets["F1"], self.sheets["F1"].iloc[:1]])
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "genes.xlsx"
+            generate_per_gene_df(
+                self.sheets, ["F1"], output, summarize=partial(self.summarize, pedigree=pedigree)
+            )
+            genes = pd.read_excel(output, index_col="Gene")
+        self.assertEqual(genes["n_de_novo_variants"].to_dict(), {"A": 0, "B": 1, "C": 0})
+        self.assertEqual(genes["n_de_novo_calls"].to_dict(), {"A": 0, "B": 2, "C": 0})
+        self.assertEqual(genes["n_de_novo_variants_undiagnosed"].tolist(), [0, 1, 0])
+        self.assertEqual(genes["n_de_novo_calls_undiagnosed"].tolist(), [0, 1, 0])
 
     def test_workbook_interleaves_subset_counts_and_appends_peer_columns(self):
         with TemporaryDirectory() as directory:

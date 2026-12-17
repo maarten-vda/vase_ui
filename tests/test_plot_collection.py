@@ -86,13 +86,33 @@ class PlotCollectionTests(unittest.TestCase):
         figures = {name: fig for _, name, fig in carrier_figures(frames, calls, probands)}
         burden = figures['variants_per_proband'].axes[0]
         self.assertEqual([bar.get_height() for bar in burden.patches], [1, 1, 1])
+        self.assertEqual(burden.get_yscale(), 'linear')
         recurrence = figures['recurrence'].axes[0]
         self.assertEqual([bar.get_height() for bar in recurrence.patches], [1, 1])
+        self.assertEqual(recurrence.get_yscale(), 'log')
+        self.assertEqual(recurrence.get_xscale(), 'linear')
+        self.assertLess(recurrence.get_ylim()[0], 1)
+        self.assertIn(1, recurrence.get_yticks())
         genes = figures['top_genes'].axes[0]
         self.assertEqual([bar.get_width() for bar in genes.patches], [2, 2])
         stack = figures['inheritance_by_proband'].axes[0]
         self.assertEqual(sum(bar.get_height() for bar in stack.patches), 3)
         self.assertIn('Multiple models', stack.get_legend_handles_labels()[1])
+
+    def test_log_recurrence_preserves_empty_bins_and_singletons(self):
+        rows = pd.DataFrame({
+            'chrom': '1', 'pos': range(101), 'ref': 'A', 'alts': 'G', 'FORMAT': 'GT',
+            'P1': '0/1', 'P2': ['0/0'] * 100 + ['0/1'], 'P3': ['0/0'] * 100 + ['0/1'],
+        })
+        frames = {'F1': rows}
+        probands = ['P1', 'P2', 'P3']
+        calls = carrier_calls(frames, probands)
+        figures = {name: fig for _, name, fig in carrier_figures(frames, calls, probands)}
+        axis = figures['recurrence'].axes[0]
+        self.assertEqual([bar.get_height() for bar in axis.patches], [100, 0, 1])
+        self.assertEqual(axis.get_yscale(), 'log')
+        lower, upper = axis.get_ylim()
+        self.assertTrue(0 < lower < 1 and upper > 100)
 
     def test_density_scale_and_centromere_midpoints(self):
         variants = pd.DataFrame({'chrom': [1, 1, 'MT'], 'pos': [1, 1_000_000, 5]})

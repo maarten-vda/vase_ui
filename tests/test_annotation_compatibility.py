@@ -4,24 +4,25 @@ import unittest
 
 import pandas as pd
 
-import process_multisample_sheet as report
+from vase_ui.annotations import make_hgvs_id, prepare_annotations
+from vase_ui.reports.formatting import format_annotations, format_proband_fields, format_spliceai
 
 
 class AnnotationCompatibilityTests(unittest.TestCase):
     def test_spliceai_displays_positive_scores_from_first_prediction_in_field_order(self):
         row = pd.Series({"SpliceAI": "C|A|0.30|.|0|0.05|12,G|B|0|0.7|0|0|8"})
-        result = report.format_spliceai(row)
+        result = format_spliceai(row)
         self.assertEqual(result["SpliceAI"], "Acceptor Gain:0.30<br>Donor Loss:0.05<br>")
 
     def test_spliceai_distinguishes_missing_values_from_zero_scores(self):
         for value in (None, ""):
             with self.subTest(value=value):
                 row = pd.Series({"SpliceAI": value})
-                self.assertEqual(report.format_spliceai(row)["SpliceAI"], value)
+                self.assertEqual(format_spliceai(row)["SpliceAI"], value)
         for value in (".", "C|A|0|0|.|0|10"):
             with self.subTest(value=value):
                 row = pd.Series({"SpliceAI": value})
-                self.assertEqual(report.format_spliceai(row)["SpliceAI"], "No significant score")
+                self.assertEqual(format_spliceai(row)["SpliceAI"], "No significant score")
 
     def test_display_detection_requires_a_recognised_genotype_prefix_and_colon(self):
         for call in ("0|1:12,8", "1:0,8", "./1:.,8", "1/.:8,.", "0/1", "20:0/1"):
@@ -29,11 +30,11 @@ class AnnotationCompatibilityTests(unittest.TestCase):
                 fmt = "DP:GT" if call == "20:0/1" else "GT:AD"
                 row = pd.Series({"FORMAT": fmt, "P": call})
                 expected = row.copy()
-                pd.testing.assert_series_equal(report.format_proband_fields(row), expected)
+                pd.testing.assert_series_equal(format_proband_fields(row), expected)
 
     def test_display_uses_format_order_and_sums_all_alternate_depths(self):
         row = pd.Series({"FORMAT": "GT:GQ:DP:AD", "P": "0/2:93:22:12,3,7", "Q": "0/1:80:11:6,5"})
-        result = report.format_proband_fields(row, proband_columns=["P"])
+        result = format_proband_fields(row, proband_columns=["P"])
         self.assertEqual(result["P%raw"], "0/2:93:22:12,3,7")
         self.assertEqual(
             result["P"],
@@ -50,7 +51,7 @@ class AnnotationCompatibilityTests(unittest.TestCase):
         ]:
             with self.subTest(call=call):
                 row = pd.Series({"FORMAT": "GT:AD:GQ", "P": f"{call}:."})
-                result = report.format_proband_fields(row)
+                result = format_proband_fields(row)
                 self.assertEqual(result["P%raw"], f"{call}:.")
                 self.assertEqual(
                     result["P"], f"{label}. WT reads, . MUT reads<br>Genotype Quality: .<br>"
@@ -69,7 +70,7 @@ class AnnotationCompatibilityTests(unittest.TestCase):
                     "Codons": codons, "CDS_position": cds,
                     "Amino_acids": amino, "Protein_position": position,
                 })
-                result = report.make_hgvs_id(row, proband_ids=set())
+                result = make_hgvs_id(row, proband_ids=set())
                 self.assertEqual(result["HGVS coding"], coding)
                 self.assertEqual(result["HGVS protein"], protein)
 
@@ -79,12 +80,12 @@ class AnnotationCompatibilityTests(unittest.TestCase):
             "HGVSc": "TX:c.11A>T", "HGVSp": "", "FORMAT": "DP:GT",
             "P": "20:3|.", "Q%raw": "19:1", "parent": "30:0/2",
         })
-        result = report.make_hgvs_id(row, proband_ids={"P", "Q"})
+        result = make_hgvs_id(row, proband_ids={"P", "Q"})
         self.assertEqual(result["gnomAD_ID"], "X-120-A-G,T")
         self.assertEqual(result["HGVS coding"], "c.11A>T")
         self.assertEqual(result["HGVS protein"], ".")
 
-    def test_process_df_rescues_blank_gene_and_formats_report_annotations(self):
+    def test_report_annotations_rescue_blank_gene_and_format_fields(self):
         base = {
             "chrom": "1", "pos": 101, "ref": "A", "alts": "G",
             "Gene": "", "SYMBOL": "A", "SpliceAI": "G|B|0|0|0.1|0|12",
@@ -98,7 +99,7 @@ class AnnotationCompatibilityTests(unittest.TestCase):
             base, dict(base, Gene=None), dict(base, SpliceAI=""),
             dict(base, Gene="ENSG1", STRAND=1, qual=5.678),
         ], index=[7, 8, 9, 10])
-        result = report.process_df(frame, proband_ids=set())
+        result = format_annotations(prepare_annotations(frame, proband_ids=set()))
         self.assertEqual(result.index.tolist(), [7, 10])
         self.assertEqual(result["Gencode Gene ID"].tolist(), ["B", "ENSG1"])
         self.assertEqual(result["STRAND"].tolist(), ["-1 (R)", "1 (F)"])
@@ -120,7 +121,7 @@ class AnnotationCompatibilityTests(unittest.TestCase):
             "Gene": "ENSG1", "SYMBOL": "A", "Consequence": "missense_variant",
             "HGVSc": "TX:c.11A>G", "HGVSp": "P:p.G4R", "FORMAT": "GT:AD", "P": calls,
         })
-        result = report.process_df(frame, proband_ids={"P"})
+        result = format_annotations(prepare_annotations(frame, proband_ids={"P"}))
         self.assertEqual(result["P%raw"].tolist(), ["", calls[1], "", "", "./.:."])
         for index in (0, 2, 3):
             self.assertEqual(result.loc[index, "P"], calls[index])
