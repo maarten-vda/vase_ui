@@ -8,6 +8,7 @@ import sys
 import pandas as pd
 
 from .models import ReportOptions, VaseReport
+from .transcripts import ALT_INDICES, matching_transcripts
 
 
 DEFAULT_GENE_PANEL = (
@@ -34,6 +35,10 @@ def load_and_process_vase_report(file_path: str | Path) -> dict[str, pd.DataFram
     """Read every family worksheet in workbook order, reporting failures to the CLI."""
     try:
         families = pd.read_excel(file_path, sheet_name=None)
+        for frame in families.values():
+            # Excel can store sample column headers as numbers. Match the PED
+            # using text without altering zero-padded headers stored as strings.
+            frame.columns = frame.columns.map(str)
     except Exception as error:
         print(f"Error loading file: {error}")
         return None
@@ -42,13 +47,15 @@ def load_and_process_vase_report(file_path: str | Path) -> dict[str, pd.DataFram
 
 
 def load_pedigree(path: str | Path) -> pd.DataFrame:
-    """Read the six PED columns, preserving leading zeroes in individual IDs."""
+    """Read PED identifiers literally, including leading zeroes and IDs such as NA."""
+    identifiers = ["family_id", "individual_id", "father_id", "mother_id"]
     return pd.read_csv(
         path,
         sep="\t",
         header=None,
-        dtype={"individual_id": str},
-        names=["family_id", "individual_id", "father_id", "mother_id", "sex", "affected"],
+        dtype=dict.fromkeys(identifiers, str),
+        keep_default_na=False,
+        names=[*identifiers, "sex", "affected"],
     )
 
 
@@ -114,7 +121,7 @@ def load_report(
     before_panel = None
     if options.panel_filter:
         before_panel = len({gene for df in families.values() for gene in df["SYMBOL"].dropna() if gene})
-    return VaseReport(
+    report = VaseReport(
         input_path=Path(input_path),
         output_prefix=Path(output_prefix),
         pedigree=pedigree,
@@ -122,15 +129,40 @@ def load_report(
         options=options,
         n_input_genes=before_panel,
     )
+    for family, rows in report.families.items():
+        matched = matching_transcripts(rows, report.probands)
+        if len(matched) != len(rows):
+            print(f"{family}: excluded {len(rows) - len(matched)} mismatched ALT annotation rows")
+        report.families[family] = matched
+    return report
 
 
 def group_variants(df: pd.DataFrame) -> pd.DataFrame:
-    """Collapse transcript rows for reports after plotting the ungrouped variants."""
+    """Keep one representative transcript per gene and site in a family sheet."""
     def aggregate(values: pd.Series) -> object:
+        if values.name == ALT_INDICES:
+            return ",".join(sorted({i for value in values for i in value.split(",") if i}, key=int))
         if values.name in {"INHERITANCE", "CLIN_SIG"}:
             # A site can have a model or ClinVar annotation on a later transcript.
             return ",".join(sorted(set(values.dropna().map(str))))
         # The first transcript determines the value even when a later one has data.
         return values.iloc[0] if values.notnull().any() else None
 
-    return df.groupby(["chrom", "pos", "ref", "alts"], as_index=False).agg(aggregate)
+    keys = ["chrom", "pos", "ref", "alts"]
+    keys.extend(field for field in ("Gene", "SYMBOL") if field in df)
+    # Preserve a whole annotation row, including missing values. Don't mix
+    # fields from unrelated transcripts or different genes at an overlapping site.
+    if "MANE_SELECT" in df or "CANONICAL" in df:
+        rank = pd.Series(2, index=df.index)
+        if "CANONICAL" in df:
+            flag = df["CANONICAL"].astype(str).str.strip().str.upper()
+            rank.loc[flag.isin(["YES", "1", "1.0", "TRUE"])] = 1
+        if "MANE_SELECT" in df:
+            mane = df["MANE_SELECT"].fillna("").astype(str).str.strip().str.upper()
+            rank.loc[~mane.isin(["", "-", ".", "0", "NO", "FALSE", "NONE", "NAN", "N/A"])] = 0
+        df = df.iloc[rank.to_numpy().argsort(kind="stable")]
+    df = df.dropna(subset=keys[:4])
+    if len(keys) == len(df.columns):
+        # A minimal site-and-gene table has no transcript fields to aggregate.
+        return df.drop_duplicates(keys).sort_values(keys, ignore_index=True)
+    return df.groupby(keys, as_index=False, dropna=False).agg(aggregate)

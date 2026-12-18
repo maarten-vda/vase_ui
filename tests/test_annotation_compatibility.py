@@ -24,29 +24,45 @@ class AnnotationCompatibilityTests(unittest.TestCase):
                 row = pd.Series({"SpliceAI": value})
                 self.assertEqual(format_spliceai(row)["SpliceAI"], "No significant score")
 
-    def test_display_detection_requires_a_recognised_genotype_prefix_and_colon(self):
-        for call in ("0|1:12,8", "1:0,8", "./1:.,8", "1/.:8,.", "0/1", "20:0/1"):
+    def test_display_uses_gt_regardless_of_phase_ploidy_or_format_position(self):
+        for call, fmt, label in [
+            ("0|1:12,8", "GT:AD", "Heterozygous"),
+            ("1:0,8", "GT:AD", "Haploid alternate"),
+            ("./1:.,8", "GT:AD", "Partial call"),
+            ("1/.:8,.", "GT:AD", "Partial call"),
+            ("0/1", "GT", "Heterozygous"),
+            ("20:0/1", "DP:GT", "Heterozygous"),
+            ("2|2", "GT", "Homozygous"),
+        ]:
             with self.subTest(call=call):
-                fmt = "DP:GT" if call == "20:0/1" else "GT:AD"
-                row = pd.Series({"FORMAT": fmt, "P": call})
-                expected = row.copy()
-                pd.testing.assert_series_equal(format_proband_fields(row), expected)
+                row = pd.Series({"FORMAT": fmt, "P": call, "EXON": "1/2"})
+                result = format_proband_fields(row, ["P"])
+                self.assertTrue(result["P"].startswith(label + "<br>"))
+                self.assertEqual(result["P%raw"], call)
+                self.assertEqual(result["EXON"], "1/2")
+                self.assertNotIn("EXON%raw", result)
 
-    def test_display_uses_format_order_and_sums_all_alternate_depths(self):
+    def test_display_uses_format_order_and_keeps_called_alternate_depths(self):
         row = pd.Series({"FORMAT": "GT:GQ:DP:AD", "P": "0/2:93:22:12,3,7", "Q": "0/1:80:11:6,5"})
         result = format_proband_fields(row, proband_columns=["P"])
         self.assertEqual(result["P%raw"], "0/2:93:22:12,3,7")
         self.assertEqual(
             result["P"],
-            "Heterozygous<br>12 WT reads, 10 MUT reads<br>Genotype Quality: 93<br>",
+            "Heterozygous<br>12 WT reads, 7 ALT 2 reads<br>Genotype Quality: 93<br>",
         )
         self.assertEqual(result["Q"], "0/1:80:11:6,5")
         self.assertNotIn("Q%raw", result)
 
-    def test_biallelic_labels_and_missing_fields_follow_literal_calls(self):
+    def test_multiallelic_depths_do_not_shift_when_an_allele_depth_is_missing(self):
+        row = pd.Series({"FORMAT": "GT:AD", "P": "1/2:12,.,7", "Q": "0|2:12,.,7"})
+        result = format_proband_fields(row, ["P", "Q"])
+        self.assertIn(". ALT 1 reads, 7 ALT 2 reads", result["P"])
+        self.assertIn("12 WT reads, 7 ALT 2 reads", result["Q"])
+
+    def test_biallelic_labels_and_missing_fields(self):
         for call, label in [
             ("0/0", "Wildtype<br>"), ("0/1", "Heterozygous<br>"),
-            ("1/1", "Homozygous<br>"), ("1/0", ""),
+            ("1/1", "Homozygous<br>"), ("1/0", "Heterozygous<br>"),
             ("./.", "No Call<br>"), ("None/None", "No Call<br>"),
         ]:
             with self.subTest(call=call):
@@ -114,7 +130,7 @@ class AnnotationCompatibilityTests(unittest.TestCase):
         self.assertEqual(result.loc[7, list(expected)].to_dict(), expected)
         self.assertTrue({"IMPACT", "id", "GO"}.isdisjoint(result.columns))
 
-    def test_mixed_calls_use_different_rules_for_display_and_gnomad_selection(self):
+    def test_mixed_calls_use_the_same_gt_for_display_and_gnomad_selection(self):
         calls = ["0|2:8,0,6", "0/1:8,6,0", "./2:8,0,6", "2:0,0,6", "None/None:."]
         frame = pd.DataFrame({
             "chrom": "1", "pos": 101, "ref": "A", "alts": "C,G",
@@ -122,9 +138,10 @@ class AnnotationCompatibilityTests(unittest.TestCase):
             "HGVSc": "TX:c.11A>G", "HGVSp": "P:p.G4R", "FORMAT": "GT:AD", "P": calls,
         })
         result = format_annotations(prepare_annotations(frame, proband_ids={"P"}))
-        self.assertEqual(result["P%raw"].tolist(), ["", calls[1], "", "", "./.:."])
-        for index in (0, 2, 3):
-            self.assertEqual(result.loc[index, "P"], calls[index])
+        self.assertEqual(result["P%raw"].tolist(), [*calls[:4], "./.:."])
+        self.assertEqual(result["P"].str.split("<br>").str[0].tolist(), [
+            "Heterozygous", "Heterozygous", "Partial call", "Haploid alternate", "No Call",
+        ])
         self.assertEqual(result["gnomAD_ID"].tolist(), [
             "1-101-A-G", "1-101-A-C", "1-101-A-G", "1-101-A-G", "1-101-A-C,G",
         ])

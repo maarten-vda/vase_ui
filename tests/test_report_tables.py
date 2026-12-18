@@ -35,23 +35,25 @@ class ReportTableTests(unittest.TestCase):
         self.assertEqual([list(table) for table in tables], [shared + cols for cols in expected])
         self.assertEqual(tables[-1].loc[5, "custom_first"], "")
 
-    def test_inheritance_uses_first_row_raw_calls_and_keeps_display_columns(self):
+    def test_inheritance_uses_paired_sample_columns_even_when_first_call_is_missing(self):
         df = pd.DataFrame({
             "child": ["Heterozygous", "Wildtype"],
             "child%raw": ["0/2:10", "0/0:15"],
             "parent": ["No Call", "No Call"],
             "parent%raw": ["./.:.", "None/None:."],
-            "phased": ["1|0:10", "0/1:12"],
-            "haploid": ["1:10", "1:12"],
+            "phased": ["No Call", "Heterozygous"],
+            "phased%raw": ["", "0|1:12"],
+            "haploid": ["Haploid alternate", "Haploid alternate"],
+            "haploid%raw": ["1:10", "1:12"],
             "orphan%raw": ["0/1:20", "0/1:25"],
             "other": ["None/None:.", "0/0:30"],
             "FORMAT": ["GT:DP", "GT:DP"],
         })
         tables = create_annotation_tables(df, [])
-        pd.testing.assert_frame_equal(tables[1], df[["child", "parent", "other"]])
+        pd.testing.assert_frame_equal(tables[1], df[["child", "parent", "phased", "haploid"]])
         self.assertEqual(
             list(tables[-1]),
-            ["FORMAT", "child%raw", "parent%raw", "phased", "haploid", "orphan%raw"],
+            ["FORMAT", "child%raw", "parent%raw", "phased%raw", "haploid%raw", "orphan%raw", "other"],
         )
 
     def test_html_predictor_reductions_mutate_source_and_preserve_missing_values(self):

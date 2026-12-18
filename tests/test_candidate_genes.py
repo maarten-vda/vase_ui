@@ -105,8 +105,16 @@ class CandidateGeneTests(unittest.TestCase):
                     self.assertEqual(list(sheets)[:2], ["Sheet1", "Candidate_genes"])
                     self.assertEqual(sheets["Sheet1"].at[0, "n_hom_probands_undiagnosed"], 3)
                     candidates = sheets["Candidate_genes"]
-                    self.assertEqual(list(candidates), COLUMNS)
-                    self.assertEqual(candidates.shape, (1, len(COLUMNS)))
+                    extra = ["n_phenotyped_families", "n_phenotype_pairs", "expected_HPO_overlap",
+                             "HPO_overlap_difference", "HPO_empirical_p", "HPO_FDR"] if with_hpo else []
+                    self.assertEqual(list(candidates), COLUMNS + extra)
+                    self.assertEqual(candidates.shape, (1, len(COLUMNS + extra)))
+                    self.assertTrue(sheets["Candidate_genes_undiagnosed"].empty)
+                    evidence = sheets["candidate_evidence"]
+                    self.assertEqual(evidence.cohort.tolist(), ["all"])
+                    self.assertEqual(evidence.mean_AlphaMissense.tolist(), [.98])
+                    self.assertEqual(evidence.matched_rules.tolist(), ["Recessive calls with predictor support"])
+                    self.assertEqual(set(sheets["rule_summary"].cohort), {"all", "undiagnosed"})
                     self.assertEqual(candidates.iloc[0, :8].tolist(), ["ABC", 2, 6, 0, 0, 6, 0, 0])
                     self.assertTrue(pd.isna(candidates.at[0, "mean_go_enrichment"]))
                     if with_hpo:

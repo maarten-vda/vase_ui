@@ -1,7 +1,7 @@
 """VCF sample fields and the genotype conventions used by VASE UI.
 
-Plots may use a called ALT even in a partial call. Discovery counts require
-complete genotypes. The cohort TSV retains its historical GT-first rules.
+Plots may use a called ALT even in a partial call. Workbook and cohort
+counts require a complete haploid or diploid alternate call.
 """
 
 import ast
@@ -10,8 +10,6 @@ from functools import lru_cache
 import re
 
 
-# This is the existing report column discovery rule, not a test for a valid GT.
-PROBAND_FIELD_PATTERN = re.compile(r"^(?:\d+/\d+|\./\.|None/None):.*")
 _SEPARATOR = re.compile(r"[/|]")
 _QUALITY = re.compile(r"\d+(?:\.\d+)?")
 
@@ -110,13 +108,11 @@ class Genotype:
 
     @property
     def is_cohort_carrier(self) -> bool:
-        """The TSV excludes empty, dot and all-reference calls, including partial GTs."""
-        return not self.is_reference and all(a not in {"", "."} for a in self.alleles)
+        return self.workbook_zygosity is not None
 
     @property
     def cohort_zygosity(self) -> str | None:
-        """Preserve literal token comparison even for non-numeric legacy TSV inputs."""
-        return self._alternate_zygosity() if self.is_cohort_carrier else None
+        return self.workbook_zygosity
 
 
 def hemizygous_if_x_linked(zygosity: str | None, *, male: bool) -> bool:
@@ -127,6 +123,13 @@ def hemizygous_if_x_linked(zygosity: str | None, *, male: bool) -> bool:
 def sample_calls(merged: str | dict) -> dict:
     """Read either form of the raw sample dictionary in the merged2 column."""
     return merged if isinstance(merged, dict) else ast.literal_eval(merged)
+
+
+def sample_field_text(sample: object) -> str:
+    """Recover bare haploid GT values inferred as floats in sparse Excel columns."""
+    if isinstance(sample, float) and sample.is_integer():
+        return str(int(sample))
+    return str(sample)
 
 
 @lru_cache(maxsize=128)
@@ -144,7 +147,9 @@ def parse_genotype(
     names, annotations use the first occurrence and plots use the last
     supplied occurrence, even if the sample has fewer fields than FORMAT.
     """
-    value = str(sample)
+    if isinstance(sample, Genotype):
+        return sample
+    value = sample_field_text(sample)
     layout = str(format_string)
     if layout == "GT":
         gt = value.partition(":")[0]

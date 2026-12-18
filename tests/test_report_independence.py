@@ -69,6 +69,30 @@ class ReportIndependenceTests(unittest.TestCase):
             report.main(args)
         return output
 
+    def test_overlapping_genes_have_separate_html_rows_but_one_cohort_site(self):
+        rows = pd.read_excel(self.root / "first.xlsx").iloc[[0, 0, 0, 0]].copy()
+        rows["SYMBOL"] = ["BOTH", "BOTH", "XGENE", "WRONG"]
+        rows["Gene"] = "ENSG_" + rows["SYMBOL"]
+        rows["Feature"] = ["TX_FIRST", "TX_MANE", "TX_OTHER", "TX_WRONG"]
+        rows["MANE_SELECT"] = ["", "NM_123", "", ""]
+        rows["ALLELE"] = [1, 1, 1, 2]
+        rows.to_excel(self.root / "first.xlsx", sheet_name="F1", index=False)
+        output = self.run_cli("shared", ["first"], "--offline")
+        for name in ("first_report.html", "first_per_gene.html"):
+            page = (output / name).read_text(encoding="utf-8")
+            if name == "first_report.html":
+                self.assertIn("Variant Statistics for family ID F1", page)
+                self.assertEqual(re.findall(r'<span class="stat-number">(.*?)</span>', page), ["1", "1", "0"])
+            self.assertEqual(page.count("TX_MANE"), 1)
+            self.assertEqual(page.count("TX_OTHER"), 1)
+            self.assertNotIn("TX_FIRST", page)
+            self.assertNotIn("TX_WRONG", page)
+        genes = pd.read_excel(output / "first_per_gene.xlsx", index_col="Gene")
+        self.assertEqual(genes.n_unique_variants.to_dict(), {"BOTH": 1, "XGENE": 1})
+        stats = pd.read_csv(output / "first_stats.tsv", sep="\t", index_col="Statistic")
+        self.assertEqual(stats.at["Number of unique variants", "Count"], 1)
+        self.assertEqual(stats.at["Number of variants scaled by probands", "Count"], 1)
+
     def test_workbooks_use_their_own_pedigree_in_both_input_orders(self):
         for names in [("first", "second"), ("second", "first")]:
             output = self.run_cli("-".join(names), names)
@@ -173,6 +197,40 @@ class ReportIndependenceTests(unittest.TestCase):
             self.assertEqual(genes[column].to_dict(), {"BOTH": 0, "XGENE": 1})
         counts = pd.read_csv(output / "first_stats.tsv", sep="\t", index_col="Statistic")["Count"]
         self.assertEqual(counts["Number of unique de novo variants"], 1)
+
+    def test_trio_uses_text_ids_and_each_rows_format_in_all_reports(self):
+        rows = pd.DataFrame([
+            ("1", 10, "BOTH", "GT:DP", "0|2:30", "0|0:25", "0/0:24"),
+            ("1", 11, "BOTH", "DP:GT", "30:2|2", "25:0|0", "24:0/0"),
+            ("1", 12, "BOTH", "GT", "1/0", "0/0", "0/."),
+            ("X", 13, "XGENE", "GT", 1, 0, 0),
+            ("1", 14, "BOTH", "GT", "1/.", "0/0", "0/0"),
+        ], columns=["chrom", "pos", "SYMBOL", "FORMAT", 12, "0002", "0003"])
+        rows = rows.assign(
+            ref="A", alts="C,G", Gene="ENSG_" + rows["SYMBOL"], filter="PASS",
+            Consequence="missense_variant", HGVSc="TX:c.1A>C", HGVSp="P:p.K1N",
+        )
+        rows.to_excel(self.root / "trio.xlsx", sheet_name="007", index=False)
+        (self.root / "trio.ped").write_text(
+            "007\t12\t0002\t0003\t1\t2\n007\t0002\t0\t0\t1\t1\n007\t0003\t0\t0\t2\t1\n"
+        )
+        output = self.run_cli("mixed", ["trio"])
+        counts = pd.read_csv(output / "trio_stats.tsv", sep="\t", index_col="Statistic")["Count"]
+        self.assertEqual(counts["Number of trios"], 1)
+        self.assertEqual(counts["Number of unique variants"], 4)
+        self.assertEqual(counts["Number of unique de novo variants"], 3)
+        self.assertEqual(counts["Number of unique heterozygous variants"], 2)
+        self.assertEqual(counts["Number of unique homozygous variants"], 1)
+        self.assertEqual(counts["Number of unique hemizygous variants"], 1)
+        genes = pd.read_excel(output / "trio_per_gene.xlsx", index_col="Gene")
+        self.assertEqual(genes["n_de_novo_calls"].to_dict(), {"BOTH": 2, "XGENE": 1})
+        self.assertEqual(genes.loc["BOTH", "n_het_probands"], 2)
+        self.assertEqual(genes.loc["BOTH", "n_hom_probands"], 1)
+        self.assertEqual(genes.loc["XGENE", "n_chrX_hemizygotes"], 1)
+        for view in ("report", "per_gene"):
+            page = (output / f"trio_{view}.html").read_text(encoding="utf-8")
+            for text in ("0002", "0003", "Haploid alternate", "Partial call", "Heterozygous", "Homozygous"):
+                self.assertIn(text, page)
 
     def test_empty_panel_with_undiagnosed_families(self):
         panel = self.root / "empty.txt"

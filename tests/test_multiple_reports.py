@@ -105,10 +105,11 @@ class MultipleReportTests(unittest.TestCase):
         stats_paths = []
 
         def fake_generate_per_gene_df(
-            families, selected, output, intersections, *, summarize, gene_panel, predictor_means, gene_hit_rules
+            families, selected, output, intersections, *, summarize, gene_panel, predictor_means,
+            gene_hit_rules, undiagnosed_predictor_means, undiagnosed_intersections, gencc
         ):
             self.assertIsNone(gene_panel)
-            self.assertEqual(len(gene_hit_rules.include), 7)
+            self.assertEqual(len(gene_hit_rules.include), 8)
             self.assertEqual(summarize.keywords["proband_ids"], {"P1"} if "F1" in families else {"P2"})
             self.assertIsNone(summarize.keywords["go_enrichments_df"])
             generated_intersections.append((output, intersections))
@@ -137,7 +138,7 @@ class MultipleReportTests(unittest.TestCase):
                 patch.object(
                     report.annotations,
                     "prepare_annotations",
-                    side_effect=lambda df, _: df.rename(columns={"SYMBOL": "Gene"}),
+                    side_effect=lambda df, _, sample_ids: df.rename(columns={"SYMBOL": "Gene"}),
                 ),
                 patch.object(
                     report.html,

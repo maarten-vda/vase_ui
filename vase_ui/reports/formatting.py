@@ -8,18 +8,11 @@ from ..annotations import parse_sample_fields, spliceai_scores
 from ..genotypes import Genotype
 
 
-# Calls with fewer than three AD values use literal labels, so 1/0 has no heading.
-_GENOTYPE_LABELS = {
-    "0/0": "Wildtype",
-    "./.": "No Call",
-    "None/None": "No Call",
-    "0/1": "Heterozygous",
-    "1/1": "Homozygous",
-}
 _ZYGOSITY_LABELS = {
     "Reference": "Wildtype",
     "Homozygous alternate": "Homozygous",
     "Heterozygous": "Heterozygous",
+    "Haploid alternate": "Haploid alternate",
 }
 
 
@@ -47,21 +40,22 @@ def format_spliceai(row: pd.Series) -> pd.Series:
 
 
 def _sample_text(value: object) -> object:
-    """Leave unrecognised cells alone, including phased calls in mixed columns."""
+    """Describe the parsed GT and keep each ALT's read depth in its own position."""
     if not isinstance(value, Genotype):
         return value
     depths = value.depth_fields
-    if len(depths) < 3:
-        ref, alt = depths if len(depths) == 2 else (".", ".")
-        label = _GENOTYPE_LABELS.get(value.gt)
+    label = _ZYGOSITY_LABELS.get(value.zygosity, "Partial call" if value.is_partial else "No Call")
+    called = value.alternate_indices
+    if len(depths) > 2 or any(index > 1 for index in called):
+        # Never sum reads for an uncalled ALT with reads for the called allele.
+        indices = called or range(1, len(depths))
+        alt_text = ", ".join(
+            f"{depths[index] if index < len(depths) else '.'} ALT {index} reads"
+            for index in indices
+        )
     else:
-        # Multiallelic rows use zygosity labels and sum depths across all ALTs.
-        ref, alt = depths[0], sum(int(depth) for depth in depths[1:])
-        label = _ZYGOSITY_LABELS.get(value.zygosity)
-        if value.gt in {"./.", "None/None"}:
-            label = "No Call"
-    heading = f"{label}<br>" if label else ""
-    return f"{heading}{ref} WT reads, {alt} MUT reads<br>Genotype Quality: {value.gq}<br>"
+        alt_text = f"{depths[1] if len(depths) == 2 else '.'} MUT reads"
+    return f"{label}<br>{depths[0]} WT reads, {alt_text}<br>Genotype Quality: {value.gq}<br>"
 
 
 def format_proband_fields(
@@ -69,7 +63,7 @@ def format_proband_fields(
 ) -> pd.Series:
     """Format recognised calls in place and keep the original values in %raw fields."""
     columns = row.index if proband_columns is None else proband_columns
-    parse_sample_fields(row, columns)
+    parse_sample_fields(row, proband_columns)
     for column in columns:
         value = row[column]
         if isinstance(value, Genotype):

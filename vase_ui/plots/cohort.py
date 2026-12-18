@@ -82,8 +82,8 @@ def carrier_figures(
             'Variant burden', 'Variants per proband', 'Probands',
         )
         recurrence = histogram(
-            list(carriers.values()), 'Variant recurrence', 'Carrier probands per variant',
-            'Variants (log scale)',
+            list(carriers.values()), 'Carriers per reported site', 'Carrier probands per site',
+            'Sites (log scale)',
         )
         ax = recurrence.axes[0]
         peak = int(max(bar.get_height() for bar in ax.patches))

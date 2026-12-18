@@ -48,6 +48,7 @@ class CommandLineTests(unittest.TestCase):
             "--undiagnosed", "--go_scores", "--make_go_enrichments",
             "--plots", "--no-reports", "--plot-programmatic-workflow",
             "--phenotype-similarity", "--figure-style", "--gene-hit-rules",
+            "--phenotype-permutations", "--phenotype-seed", "--gencc",
         ):
             self.assertIn(option, result.stdout.split())
 
@@ -66,6 +67,11 @@ class CommandLineTests(unittest.TestCase):
             ((*paths, "--gene-hit-rules", "missing.rules", "--no-reports"), "--gene-hit-rules requires"),
             (("--plot-programmatic-workflow", "--gene-hit-rules", "x.rules"), "require both --input and --ped"),
             ((*paths, "--gene-hit-rules", "missing.rules"), "missing.rules"),
+            ((*paths, "--gencc", "missing.tsv"), "missing.tsv"),
+            ((*paths, "--gencc", "missing.tsv", "--no-reports"), "--gencc requires"),
+            ((*paths, "--phenotype-seed", "-1"), "--phenotype-seed nonnegative"),
+            ((*paths, "--phenotype-permutations", "0"), "--phenotype-permutations must be positive"),
+            ((*paths, "--phenotype-permutations", "40"), "require --phenotype-similarity"),
             ((*paths, "--panel_path", "genes.txt"), "unrecognized arguments: --panel_path"),
             ((*paths, "--panel-path", "genes.txt"), "unrecognized arguments: --panel-path"),
             (

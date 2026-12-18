@@ -4,18 +4,21 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from . import reference_data
 from .annotations import clinvar_labels
 from .cohort_statistics import de_novo_counts_by_gene
 from .gene_hit_rules import CANDIDATE_COLUMNS, GeneHitRules, load_gene_hit_rules
+from .gencc import GENCC_FLAGS, GENCC_LABELS, annotate_gencc
 from .genotypes import Genotype, parse_genotype, sample_calls
 from .go_validation import mean_go_score
 from .intersections import IntersectionCounts, add_intersection_columns, normalize_variant_component
-from .phenotypes import PhenotypeProfiles, phenotype_summary, write_phenotype_pairs
+from .phenotypes import PhenotypeAnalysis, PhenotypeProfiles, analyse_phenotypes, write_phenotype_sheets
 from .predictors import candidate_predictor_means
 from .reports.formatting import merged_sample_text
+from .transcripts import ALT_INDICES, carried_alleles
 
 
 FamilySheets = Mapping[str, pd.DataFrame]
@@ -24,9 +27,7 @@ FamilySheets = Mapping[str, pd.DataFrame]
 class GeneStatistics(dict[str, dict[str, object]]):
     """Retain the profiled carriers separately from the public summary columns."""
 
-    def __init__(self, *, with_phenotypes: bool = False) -> None:
-        super().__init__()
-        self.profiles: dict[str, PhenotypeProfiles] | None = {} if with_phenotypes else None
+    analysis: PhenotypeAnalysis | None = None
 
 
 GeneSummary = tuple[pd.DataFrame, GeneStatistics, int, str]
@@ -74,25 +75,32 @@ class GeneCarriers:
     """Keep reported sites separate from the ALT alleles observed in affected carriers."""
 
     sites: set[Site] = field(default_factory=set)
-    alleles: set[Site] = field(default_factory=set)
+    allele_families: dict[Site, set[str]] = field(default_factory=dict)
     families: set[str] = field(default_factory=set)
     heterozygous: dict[str, set[Site]] = field(default_factory=dict)
     homozygous: set[tuple[str, Site]] = field(default_factory=set)
     haploid: set[tuple[str, Site]] = field(default_factory=set)
 
     @property
+    def alleles(self):
+        return self.allele_families.keys()
+
+    @property
     def probands(self) -> set[str]:
         return set(self.heterozygous) | {sample for sample, _ in self.homozygous | self.haploid}
 
-    def add_call(self, family: str, site: Site, sample: str, call: Genotype) -> None:
+    def add_call(
+        self, family: str, site: Site, sample: str, call: Genotype, annotated: object = None,
+    ) -> None:
         zygosity = call.workbook_zygosity
         if zygosity is None:
             return
+        alleles = carried_alleles(site, call.alternate_indices, annotated)
+        if not alleles:
+            return
         self.families.add(family)
-        alts = site[3].split(",")
-        for index in call.alternate_indices:
-            if index <= len(alts) and alts[index - 1].strip() not in {"", "."}:
-                self.alleles.add((*site[:3], alts[index - 1].strip()))
+        for allele in alleles:
+            self.allele_families.setdefault(allele, set()).add(family)
         if zygosity == "Heterozygous":
             self.heterozygous.setdefault(sample, set()).add(site)
         elif zygosity == "Homozygous alternate":
@@ -117,9 +125,7 @@ class GeneCarriers:
 def gene_carriers(dfs: FamilySheets, proband_ids: Collection[str]) -> dict[str, GeneCarriers]:
     """Read raw or prepared VASE sheets before merging their sample columns.
 
-    The PED identifies sample columns, including calls the HTML formatter
-    leaves as text. Use the row's FORMAT layout and the original raw cell
-    when available, including for mixed phased/unphased columns.
+    Use the row's FORMAT layout and original raw cell when available.
     """
     genes: dict[str, GeneCarriers] = {}
     probands = set(map(str, proband_ids))
@@ -130,13 +136,14 @@ def gene_carriers(dfs: FamilySheets, proband_ids: Collection[str]) -> dict[str, 
         samples = [col for col in df if str(col) in probands]
         values = df[[symbol, *_VARIANT_COLUMNS]].copy(deep=False)
         values["FORMAT"] = df.get("FORMAT", "GT")
+        values[ALT_INDICES] = df.get(ALT_INDICES, "")
         for col in samples:
             key = f"{col}%raw"
             if key in df:
                 values[col] = df[key].where(df[key].notna() & df[key].ne(""), df[col])
             else:
                 values[col] = df[col]
-        for gene, chrom, pos, ref, alts, fmt, *cells in values.itertuples(index=False, name=None):
+        for gene, chrom, pos, ref, alts, fmt, annotated, *cells in values.itertuples(index=False, name=None):
             if pd.isna(gene) or gene == "":
                 continue
             if gene not in genes:
@@ -148,7 +155,7 @@ def gene_carriers(dfs: FamilySheets, proband_ids: Collection[str]) -> dict[str, 
             carriers.sites.add(site)
             for sample, value in zip(samples, cells):
                 call = value if isinstance(value, Genotype) else parse_genotype(value, fmt)
-                carriers.add_call(family, site, str(sample), call)
+                carriers.add_call(family, site, str(sample), call, annotated)
     return genes
 
 
@@ -164,7 +171,7 @@ def calculate_gene_proband_stats(
         site = tuple(map(normalize_variant_component, (row[col] for col in _VARIANT_COLUMNS)))
         for sample, raw in sample_calls(row["merged2"]).items():
             if sample in proband_ids:
-                carriers.add_call("", site, sample, parse_genotype(raw, row.get("FORMAT", "GT")))
+                carriers.add_call("", site, sample, parse_genotype(raw, row.get("FORMAT", "GT")), row.get(ALT_INDICES))
     return carriers.genotype_counts(male_probands, is_x_linked)
 
 
@@ -207,6 +214,8 @@ def concatenate_dfs(
     pedigree: pd.DataFrame | None = None,
     go_enrichments_df: pd.DataFrame | None = None,
     phenotypes: PhenotypeProfiles | None = None,
+    phenotype_permutations: int = 10000,
+    phenotype_seed: int = 0,
     offline: bool = False,
     x_genes: Collection[str] | None = None,
     gene_map: Mapping[str, str] | None = None,
@@ -225,7 +234,12 @@ def concatenate_dfs(
     carriers_by_gene = gene_carriers(dfs, proband_ids)
     de_novo = de_novo_counts_by_gene(pedigree, dfs, variants) if pedigree is not None else {}
     clinvar_pathogenic = _clinvar_pathogenic_counts(variants)
-    stats = GeneStatistics(with_phenotypes=phenotypes is not None)
+    stats = GeneStatistics()
+    if phenotypes is not None:
+        stats.analysis = analyse_phenotypes(
+            phenotypes, {g: c.probands for g, c in carriers_by_gene.items()},
+            dfs, proband_ids, pedigree, permutations=phenotype_permutations, seed=phenotype_seed,
+        )
     missing_scores = []
     go_rows = None
     for gene, rows in variants.groupby("Gene", sort=False, dropna=False):
@@ -267,7 +281,7 @@ def concatenate_dfs(
             "n_unique_variants": len(carriers.sites),
             "n_families": len(carriers.families),
             "n_unique_alleles": len(carriers.alleles),
-            "n_recurrent": int(rows.groupby(_VARIANT_COLUMNS).size().gt(1).sum()),
+            "n_recurrent": sum(len(ids) >= 2 for ids in carriers.allele_families.values()),
             "n_de_novo_variants": de_novo_sites,
             "n_de_novo_calls": de_novo_calls,
             "n_clinvar_pathogenic": clinvar_pathogenic.get(gene, 0),
@@ -280,12 +294,8 @@ def concatenate_dfs(
             "c_enrichment": c_score,
             "mean_go_enrichment": mean_score,
         }
-        if phenotypes is not None and stats.profiles is not None:
-            profiles = {p: phenotypes[p] for p in carriers.probands if p in phenotypes}
-            stats.profiles[gene] = profiles
-            pair_count, mean = phenotype_summary(profiles)
-            stats[gene]["n_phenotype_pairs"] = pair_count
-            stats[gene]["mean_phenotype_similarity"] = mean
+        if stats.analysis is not None:
+            stats[gene].update(stats.analysis.summaries[gene])
 
     missing_text = str(missing_scores).replace("'", "").replace("[", "").replace("]", "")
     return variants, stats, len(genes_covered), missing_text
@@ -303,17 +313,8 @@ def _add_undiagnosed_counts(stats: GeneStatistics, subset: GeneStatistics) -> No
     for gene, fields in stats.items():
         selected = subset.get(gene, {})
         for key in fields.keys() - _SHARED_FIELDS:
-            default = None if key == "mean_phenotype_similarity" else 0
+            default = 0 if key.startswith("n_") or key == "total_n_variants" else None
             fields[f"{key}_undiagnosed"] = selected.get(key, default)
-
-
-def _mark_undiagnosed_variants(variants: pd.DataFrame, subset: pd.DataFrame) -> None:
-    """Preserve the existing match on coordinates, alleles and formatted sample text."""
-    columns = [*_VARIANT_COLUMNS, "merged_proband_columns"]
-    matched = variants[columns].merge(
-        subset[columns].drop_duplicates(), on=columns, how="left", indicator=True
-    )
-    variants["undiagnosed_variant"] = matched["_merge"] == "both"
 
 
 def candidate_genes(
@@ -321,15 +322,23 @@ def candidate_genes(
 ) -> pd.DataFrame:
     """Select from all summary statistics and return the fixed candidate worksheet columns."""
     rules = gene_hit_rules if gene_hit_rules is not None else load_gene_hit_rules()
-    selected = rules.select(per_gene, predictor_means)
-    genes = per_gene.loc[selected].reindex(columns=list(CANDIDATE_COLUMNS)).rename(columns=CANDIDATE_COLUMNS)
+    return _candidate_sheet(per_gene, rules.select(per_gene, predictor_means))
+
+
+def _candidate_sheet(per_gene: pd.DataFrame, selected: pd.Series) -> pd.DataFrame:
+    columns = list(CANDIDATE_COLUMNS)
+    for field in (*GENCC_FLAGS, *GENCC_LABELS,
+                  "n_phenotyped_families", "n_phenotype_pairs", "expected_HPO_overlap",
+                  "HPO_overlap_difference", "HPO_empirical_p", "HPO_FDR"):
+        if field in per_gene:
+            columns.append(field)
+    genes = per_gene.loc[selected].reindex(columns=columns).rename(columns=CANDIDATE_COLUMNS)
     genes["mean_go_enrichment"] = pd.to_numeric(genes["mean_go_enrichment"], errors="coerce")
     return genes
 
 
 def _write_gene_workbook(
-    output: str | Path, summary: pd.DataFrame, candidates: pd.DataFrame,
-    profiles: Mapping[str, PhenotypeProfiles] | None,
+    output: str | Path, sheets: Mapping[str, pd.DataFrame], analysis: PhenotypeAnalysis | None,
 ) -> None:
     """Keep the original summary first and stream optional pair sheets last."""
     from openpyxl import Workbook
@@ -338,33 +347,37 @@ def _write_gene_workbook(
     from openpyxl.utils import get_column_letter
 
     book = Workbook(write_only=True)
-    for name, frame in [("Sheet1", summary), ("Candidate_genes", candidates)]:
+    for name, frame in sheets.items():
         sheet = book.create_sheet(name)
-        if name == "Candidate_genes":
+        if name != "Sheet1":
             sheet.freeze_panes = "B2"
             sheet.auto_filter.ref = f"A1:{get_column_letter(len(frame.columns))}{len(frame) + 1}"
             for i, column in enumerate(frame.columns, 1):
-                sheet.column_dimensions[get_column_letter(i)].width = max(15, len(column) + 5)
+                width = 60 if column in {"expression", "rule", "matched_rules", "exclusion_rules"} else 15
+                sheet.column_dimensions[get_column_letter(i)].width = max(width, len(column) + 5)
         headers = [WriteOnlyCell(sheet, value=column) for column in frame.columns]
         for cell in headers:
             cell.font = Font(bold=True)
         sheet.append(headers)
         for row in frame.itertuples(index=False, name=None):
-            sheet.append([None if pd.isna(value) else value for value in row])
-    if profiles is not None:
-        write_phenotype_pairs(book, profiles)
+            sheet.append([None if pd.isna(v) else v.item() if isinstance(v, np.generic) else v for v in row])
+    if analysis is not None:
+        write_phenotype_sheets(book, analysis)
     book.save(output)
 
 
 def generate_per_gene_df(
     dfs: FamilySheets,
-    undiagnosed_ids: Collection[str],
+    undiagnosed_ids: Collection[str] | None,
     output: str | Path,
     intersection_counts: IntersectionCounts | None = None,
     *,
     summarize: Callable[[FamilySheets], GeneSummary],
     gene_panel: Collection[str] | None = None,
     predictor_means: pd.DataFrame | None = None,
+    undiagnosed_predictor_means: pd.DataFrame | None = None,
+    undiagnosed_intersections: IntersectionCounts | None = None,
+    gencc: pd.DataFrame | None = None,
     gene_hit_rules: GeneHitRules | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Write Excel and return the all-family and undiagnosed variant and gene frames.
@@ -372,13 +385,13 @@ def generate_per_gene_df(
     Pass the same report-specific summary function for both sets of families.
     The subset is processed first, as its source frames are shared with the full report.
     """
-    selected = {name: frame for name, frame in dfs.items() if name in undiagnosed_ids}
+    selected = {name: frame for name, frame in dfs.items() if undiagnosed_ids and name in undiagnosed_ids}
     if selected:
         subset, subset_stats, _, _ = summarize(selected)
         subset_frame = _statistics_frame(subset_stats)
     else:
         subset = pd.DataFrame()
-        subset_frame = pd.DataFrame()
+        subset_frame = pd.DataFrame(columns=["Gene"])
 
     variants, stats, gene_count, missing_scores = summarize(dfs)
     print(f"Processed {gene_count} genes with variants in input spreadsheet.")
@@ -403,18 +416,49 @@ def generate_per_gene_df(
                     columns.append(f"{column}_undiagnosed")
         per_gene = per_gene[columns]
 
+    gencc_details = annotate_gencc(per_gene, gencc) if gencc is not None else None
     add_intersection_columns(per_gene, intersection_counts or {})
     if predictor_means is None:
         predictor_means = candidate_predictor_means(dfs.values())
-    candidates = candidate_genes(per_gene, predictor_means, gene_hit_rules)
-    profiles = stats.profiles if isinstance(stats, GeneStatistics) else None
-    _write_gene_workbook(output, per_gene, candidates, profiles)
+    rules = gene_hit_rules if gene_hit_rules is not None else load_gene_hit_rules()
+    sheets = {"Sheet1": per_gene}
+    evidence, summaries = [], []
+
+    def evaluate(frame: pd.DataFrame, predictors: pd.DataFrame, cohort: str, sheet: str) -> None:
+        mask, matches, counts = rules.evaluate(frame, predictors, cohort)
+        sheets[sheet] = _candidate_sheet(frame, mask)
+        evidence.append(matches.loc[matches.n_matched_rules.gt(0)])
+        summaries.append(counts)
+
+    evaluate(per_gene, predictor_means, "all", "Candidate_genes")
+    if undiagnosed_ids is not None:
+        # Recalculate counts, predictor means and HPO statistics on the selected
+        # families. Only invariant gene annotations are shared between cohorts.
+        subset_rules = subset_frame.copy()
+        if undiagnosed_predictor_means is None:
+            undiagnosed_predictor_means = candidate_predictor_means(selected.values())
+        lookup = per_gene.set_index("Gene")
+        for field in ("in_panel", *GENCC_FLAGS, *GENCC_LABELS):
+            if field in lookup:
+                subset_rules[field] = subset_rules["Gene"].map(lookup[field])
+        for field in per_gene.columns:
+            if field.endswith("_undiagnosed"):
+                source = field.removesuffix("_undiagnosed")
+                if source in subset_rules:
+                    subset_rules[field] = subset_rules[source]
+        add_intersection_columns(subset_rules, undiagnosed_intersections or {})
+        evaluate(subset_rules, undiagnosed_predictor_means, "undiagnosed", "Candidate_genes_undiagnosed")
+    sheets["candidate_evidence"] = pd.concat(evidence, ignore_index=True)
+    sheets["rule_summary"] = pd.concat(summaries, ignore_index=True)
+    if gencc_details is not None:
+        sheets["GenCC"] = gencc_details
+    _write_gene_workbook(output, sheets, getattr(stats, "analysis", None))
     print(f"Per-gene statistics saved to {output}")
 
-    if selected:
-        if subset.empty:
-            # Filtering can leave selected families without variant columns to match.
-            variants["undiagnosed_variant"] = False
-        else:
-            _mark_undiagnosed_variants(variants, subset)
+    if undiagnosed_ids is not None:
+        # concatenate_dfs preserves sheet order. Identical genotypes on two
+        # sheets must not transfer undiagnosed status between families.
+        variants["undiagnosed_variant"] = [
+            family in selected for family, frame in dfs.items() for _ in range(len(frame))
+        ] if selected else False
     return variants, per_gene, subset, subset_frame

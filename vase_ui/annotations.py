@@ -7,7 +7,8 @@ from urllib.parse import unquote
 import numpy as np
 import pandas as pd
 
-from .genotypes import Genotype, PROBAND_FIELD_PATTERN, parse_genotype
+from .genotypes import Genotype, parse_genotype, sample_field_text
+from .transcripts import ALT_INDICES, matching_indices
 
 
 _COLUMN_NAMES = {
@@ -113,7 +114,7 @@ def _gnomad_id(
         call = row[column]
         if not isinstance(call, Genotype):
             call = parse_genotype(call, row.get("FORMAT", ""))
-        indices.update(call.alternate_indices)
+        indices.update(matching_indices(call.alternate_indices, row.get(ALT_INDICES)))
     selected = [alt for i, alt in enumerate(alts, start=1) if i in indices]
     return f"{row['chrom']}-{row['pos']}-{row['ref']}-{','.join(selected or alts)}"
 
@@ -167,22 +168,35 @@ def make_hgvs_id(
 
 
 def parse_sample_fields(row: pd.Series, columns: Sequence[str] | None = None) -> pd.Series:
-    """Pair each recognised report call with its original value for statistics.
-
-    Mixed columns can contain both parsed calls and unrecognised raw strings.
-    Changing the legacy discovery rule would change which calls reach the TSV.
-    """
+    """Parse PED sample columns by FORMAT and retain raw text for downstream reports."""
+    layout = row.get("FORMAT", "GT")
     for column in row.index if columns is None else columns:
         value = row[column]
-        if PROBAND_FIELD_PATTERN.match(str(value)):
-            row[f"{column}%raw"] = value
-            row[column] = parse_genotype(value, row.get("FORMAT", ""))
+        if isinstance(value, Genotype):
+            continue
+        raw = "" if pd.isna(value) else sample_field_text(value)
+        call = parse_genotype(raw, layout)
+        if columns is None:
+            # A standalone formatting call may have no PED. Avoid guessing that
+            # an ordinary numeric annotation is a haploid sample.
+            if ":" not in raw or not re.fullmatch(r"(?:\d+|\.|None)(?:[/|](?:\d+|\.|None))?", call.gt):
+                continue
+        row[f"{column}%raw"] = raw
+        row[column] = call
     return row
 
 
-def prepare_annotations(df: pd.DataFrame, proband_ids: Collection[str]) -> pd.DataFrame:
+def prepare_annotations(
+    df: pd.DataFrame,
+    proband_ids: Collection[str],
+    *,
+    sample_ids: Collection[str] | None = None,
+) -> pd.DataFrame:
     """Normalise a grouped worksheet, retaining calls and annotations without markup."""
     df = df.copy(deep=False)
+    df.columns = df.columns.map(str)
+    if not isinstance(proband_ids, (set, frozenset)):
+        proband_ids = set(map(str, proband_ids))
     if "SWISSPROT" in df:
         try:
             df["SWISSPROT"] = df["SWISSPROT"].str.split(".").str[0]
@@ -197,7 +211,7 @@ def prepare_annotations(df: pd.DataFrame, proband_ids: Collection[str]) -> pd.Da
         except (TypeError, ValueError):
             pass
 
-    if "SpliceAI" in df:
+    if "SpliceAI" in df and "Gene" in df:
         # Only an empty string triggers recovery. A null gene remains excluded.
         missing = df["Gene"].eq("") & df["SpliceAI"].ne("")
         if missing.any():
@@ -207,16 +221,19 @@ def prepare_annotations(df: pd.DataFrame, proband_ids: Collection[str]) -> pd.Da
             df["Gene"] = df["Gene"].mask(missing, genes)
 
     df = df.replace("None/None", "./.", regex=True)
-    samples = [
-        col for col in df if df[col].astype(str).str.match(PROBAND_FIELD_PATTERN).any()
-    ]
+    if sample_ids is None:
+        sample_ids = proband_ids
+    elif not isinstance(sample_ids, (set, frozenset)):
+        sample_ids = set(map(str, sample_ids))
+    samples = [col for col in df if col in sample_ids or col in proband_ids]
     # Look up probands on the original columns. The new %raw copies refer
     # to the very same calls and need not be parsed a second time.
     proband_columns = [col for col in df if str(col).removesuffix("%raw") in proband_ids]
-    if samples:
+    if samples and not df.empty:
         df = df.apply(parse_sample_fields, axis=1, args=(samples,))
     df = df.apply(make_hgvs_id, axis=1, args=(proband_ids, proband_columns))
-    df = df.loc[df["Gene"].notna() & df["Gene"].ne("")]
+    identifier = df["Gene"] if "Gene" in df else df["SYMBOL"]
+    df = df.loc[identifier.notna() & identifier.ne("")]
     df = df.rename(columns=_column_name, copy=False)
     # A literal space is a non-empty SpliceAI prediction in the original display.
     # Keep the source text separate from the general blank-cell normalisation.

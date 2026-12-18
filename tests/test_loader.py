@@ -35,16 +35,16 @@ class LoaderTests(unittest.TestCase):
                 self.assertIsNone(load_and_process_vase_report("invalid.xlsx"))
         self.assertEqual(output.getvalue(), "Error loading file: Invalid workbook\n")
 
-    def test_pedigree_only_forces_individual_ids_to_strings(self):
+    def test_pedigree_preserves_all_identifiers_as_strings(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "family.ped"
-            path.write_text("007\t0012\t0003\t0004\t1\t2\n007\t0003\t0\t0\t1\t1\n")
+            path.write_text("007\t0012\t0003\t0004\t1\t2\n007\tNA\t0\t0\t1\t1\n")
             pedigree = load_pedigree(path)
         expected = pd.DataFrame({
-            "family_id": [7, 7],
-            "individual_id": ["0012", "0003"],
-            "father_id": [3, 0],
-            "mother_id": [4, 0],
+            "family_id": ["007", "007"],
+            "individual_id": ["0012", "NA"],
+            "father_id": ["0003", "0"],
+            "mother_id": ["0004", "0"],
             "sex": [1, 1],
             "affected": [2, 1],
         })
@@ -98,18 +98,19 @@ class LoaderTests(unittest.TestCase):
         columns = ["chrom", "pos", "ref", "alts", "INHERITANCE", "SYMBOL", "FORMAT", "child"]
         rows = pd.DataFrame([
             ("1", 20, "A", "G", None, "X", "GT:DP", "1:12"),
-            ("1", 10, "C", "A,T", "AR", None, "GT:DP", None),
+            ("1", 10, "C", "A,T", "AR", "B", "GT:DP", None),
             ("1", 10, "C", "A,T", "AD", "B", "DP:GT", "42:1/2"),
             ("1", 10, "C", "A,T", "AR", "C", "GT:DP", "0/1:18"),
             ("1", 10, "C", "T,A", "AD", "D", "GT:DP", "1|0:21"),
             ("1", 10, "C", None, "AD", "E", "GT:DP", "0/0:15"),
         ], columns=columns)
         expected = pd.DataFrame([
-            ("1", 10, "C", "A,T", "AD,AR", None, "GT:DP", None),
+            ("1", 10, "C", "A,T", "AD,AR", "B", "GT:DP", None),
+            ("1", 10, "C", "A,T", "AR", "C", "GT:DP", "0/1:18"),
             ("1", 10, "C", "T,A", "AD", "D", "GT:DP", "1|0:21"),
             ("1", 20, "A", "G", "", "X", "GT:DP", "1:12"),
         ], columns=columns)
-        pd.testing.assert_frame_equal(group_variants(rows), expected)
+        pd.testing.assert_frame_equal(group_variants(rows)[columns], expected)
         empty = rows.iloc[:0]
-        expected_empty = empty.set_index(["chrom", "pos", "ref", "alts"], drop=False)
+        expected_empty = empty.set_index(["chrom", "pos", "ref", "alts", "SYMBOL"], drop=False)
         pd.testing.assert_frame_equal(group_variants(empty), expected_empty)

@@ -68,11 +68,26 @@ class CohortStatisticsTests(unittest.TestCase):
             ("Number of heterozygous variants scaled by probands", 4),
             ("Number of unique hemizygous variants", 0),
             ("Number of hemizygous variants scaled by probands", 0),
-            ("Number of unique recurrent variants", 1),
-            ("Number of recurrent variants scaled by number of probands", 2),
-            ("Number of genes with recurrent variants", 1),
+            ("Number of unique recurrent variants", 0),
+            ("Number of recurrent variants scaled by number of probands", 0),
+            ("Number of genes with recurrent variants", 0),
             ("Number of compound heterozygous probands", 1),
         ])
+
+    def test_recurrence_tracks_carried_alleles_across_families_and_overlapping_genes(self):
+        variants = self.variants(
+            ("A", 1, {"P1": "1/2", "P2": "0/1"}),
+            ("A", 1, {"P3": "0/2"}),
+            ("B", 1, {"P1": "1/2", "P2": "0/1"}),
+            ("B", 1, {"P3": "0/2"}),
+            ("C", 2, {"P1": "0/1", "P3": "0/2"}),
+        )
+        variants["Annotated ALT indices"] = ["1", "2", "2", "2", ""]
+        variants["alts"] = ["C,G", "G,C", "C,G", "G,C", "C,G"]
+        counts = dict(calculate_cohort_stats(self.ped, self.samples, variants))
+        self.assertEqual(counts["Number of unique recurrent variants"], 1)
+        self.assertEqual(counts["Number of recurrent variants scaled by number of probands"], 3)
+        self.assertEqual(counts["Number of genes with recurrent variants"], 1)
 
     def test_de_novo_requires_both_parent_headers_and_complete_reference_calls(self):
         shared = {"P1": "0|2", "P2": "1/1", "D": "0|0:30", "M": "0:18"}
@@ -102,6 +117,14 @@ class CohortStatisticsTests(unittest.TestCase):
         variants["alts"] = ["C", "G", "C"]
         counts = dict(calculate_cohort_stats(self.ped, self.samples, variants))
         self.assertEqual(counts["Number of compound heterozygous probands"], 1)
+
+    def test_repeated_parent_is_one_parent_and_cannot_support_a_de_novo(self):
+        self.ped.loc[self.ped.individual_id == "P1", "mother_id"] = "D"
+        variants = self.variants(("A", 1, {"P1": "0/1", "D": "0/0"}))
+        counts = dict(calculate_cohort_stats(self.ped, self.samples, variants))
+        self.assertEqual(counts["Number of trios"], 1)
+        self.assertEqual(counts["Number of doublets"], 1)
+        self.assertEqual(counts["Number of unique de novo variants"], 0)
 
     def test_lazy_x_gene_lookup_and_explicit_empty_override_in_tsv_writer(self):
         variants = self.variants(

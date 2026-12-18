@@ -31,6 +31,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Compare carrier HPO profiles from a tab-separated participant_id and hpo_id file",
     )
     parser.add_argument(
+        "--phenotype-permutations", type=int, default=10000, metavar="N",
+        help="Matched permutations per testable gene with --phenotype-similarity (default: 10000)",
+    )
+    parser.add_argument(
+        "--phenotype-seed", type=int, default=0, metavar="N",
+        help="Nonnegative random seed for matched HPO comparisons (default: 0)",
+    )
+    parser.add_argument(
+        "--gencc", metavar="TSV", help="Use a local GenCC submissions export (default: data/gencc.tsv when present)",
+    )
+    parser.add_argument(
         "--gene-hit-rules", metavar="PATH",
         help="Replace the Candidate_genes inclusion and exclusion rules "
              "(default: data/default_candidate_genes.rules)",
@@ -102,6 +113,13 @@ def validate_args(
     if args.phenotype_similarity and args.no_reports:
         parser.error("--phenotype-similarity requires the per-gene workbook, omit --no-reports")
 
+    if args.phenotype_permutations < 1 or args.phenotype_seed < 0:
+        parser.error("--phenotype-permutations must be positive and --phenotype-seed nonnegative")
+    if not args.phenotype_similarity and (args.phenotype_permutations != 10000 or args.phenotype_seed != 0):
+        parser.error("--phenotype-permutations and --phenotype-seed require --phenotype-similarity")
+    if args.gencc is not None and args.no_reports:
+        parser.error("--gencc requires the per-gene workbook, omit --no-reports")
+
     if args.gene_hit_rules is not None and args.no_reports:
         parser.error("--gene-hit-rules requires the per-gene workbook, omit --no-reports")
 
@@ -110,7 +128,8 @@ def validate_args(
 
     if args.plot_programmatic_workflow and args.input is None and args.ped is None:
         if (args.plots == "all" or args.panel or args.undiagnosed or args.go_scores
-                or args.make_go_enrichments or args.phenotype_similarity or args.gene_hit_rules is not None):
+                or args.make_go_enrichments or args.phenotype_similarity or args.gene_hit_rules is not None
+                or args.gencc is not None):
             parser.error("analysis options require both --input and --ped")
         return []
 

@@ -9,6 +9,8 @@ import pandas as pd
 
 from . import reference_data
 from .genotypes import Genotype, hemizygous_if_x_linked, parse_genotype, sample_calls
+from .intersections import normalize_variant_component
+from .transcripts import ALT_INDICES, carried_alleles
 
 
 _VARIANT_COLUMNS = ("chrom", "pos", "ref", "alts")
@@ -22,7 +24,7 @@ def get_report_samples_by_family(
     ped_sample_ids = set(ped_file_df["individual_id"].astype(str))
     return {
         str(family_id): ped_sample_ids.intersection(
-            str(column).split("%", 1)[0] for column in df.columns
+            str(column).removesuffix("%raw") for column in df.columns
         )
         for family_id, df in dfs.items()
     }
@@ -30,7 +32,7 @@ def get_report_samples_by_family(
 
 def _reported_parent(value: object, family_samples: Collection[str]) -> str | None:
     """Return a parent's PED identifier only when it is present on the family sheet."""
-    if pd.isna(value) or str(value).strip() in {"", "0", ".", "nan", "None"}:
+    if pd.isna(value) or str(value).strip() in {"", "0", "."}:
         return None
     return str(value) if str(value) in family_samples else None
 
@@ -45,13 +47,16 @@ def _family_structure(
         samples = report_samples_by_family.get(str(proband["family_id"]), ())
         father = _reported_parent(proband["father_id"], samples)
         mother = _reported_parent(proband["mother_id"], samples)
+        if father is not None and father == mother:
+            # A repeated ID is evidence from only one parent.
+            mother = None
         proband_parents[str(proband["individual_id"])] = (father, mother)
         parent_counts[(father is not None) + (mother is not None)] += 1
     return proband_parents, parent_counts
 
 
-def _variant_rows(variant_df: pd.DataFrame) -> Iterator[tuple[str, tuple, dict]]:
-    """Yield annotated sites with complete coordinates and their original sample calls."""
+def _variant_rows(variant_df: pd.DataFrame) -> Iterator[tuple[str, tuple, dict[str, Genotype], object]]:
+    """Parse proband and parent fields with each variant's own FORMAT layout."""
     required = {*_VARIANT_COLUMNS, "Gene", "merged2"}
     if variant_df.empty or not required.issubset(variant_df.columns):
         return
@@ -62,33 +67,34 @@ def _variant_rows(variant_df: pd.DataFrame) -> Iterator[tuple[str, tuple, dict]]
         variant_id = tuple(variant[column] for column in _VARIANT_COLUMNS)
         if any(pd.isna(value) for value in variant_id):
             continue
-        yield gene, variant_id, sample_calls(variant["merged2"])
+        layout = variant.get("FORMAT", "GT")
+        calls = {
+            str(sample): parse_genotype(value, layout)
+            for sample, value in sample_calls(variant["merged2"]).items()
+        }
+        yield gene, tuple(map(normalize_variant_component, variant_id)), calls, variant.get(ALT_INDICES)
 
 
-def _both_parents_reference(parent_ids: _ParentIDs, calls: dict) -> bool:
+def _both_parents_reference(parent_ids: _ParentIDs, calls: Mapping[str, Genotype]) -> bool:
     """Require two reported parents and fully called reference genotypes on this row."""
     for parent_id in parent_ids:
         if parent_id is None:
             return False
-        raw_call = calls.get(parent_id)
-        if raw_call is None:
-            return False
-        if not parse_genotype(raw_call).is_reference:
+        call = calls.get(parent_id)
+        if call is None or not call.is_reference:
             return False
     return True
 
 
 def _proband_carriers(
-    calls: dict, parents: Mapping[str, _ParentIDs]
-) -> Iterator[tuple[str, Genotype, bool]]:
+    calls: Mapping[str, Genotype], parents: Mapping[str, _ParentIDs], site: tuple, annotation: object,
+) -> Iterator[tuple[str, Genotype, bool, set[tuple]]]:
     """Apply the same carrier and de novo criteria to the workbook and cohort TSV."""
-    for sample, raw_call in calls.items():
-        sample = str(sample)
-        if sample not in parents:
-            continue
-        genotype = parse_genotype(raw_call)
-        if genotype.is_cohort_carrier:
-            yield sample, genotype, _both_parents_reference(parents[sample], calls)
+    for sample, genotype in calls.items():
+        if sample in parents and genotype.is_cohort_carrier:
+            alleles = carried_alleles(site, genotype.alternate_indices, annotation)
+            if alleles:
+                yield sample, genotype, _both_parents_reference(parents[sample], calls), alleles
 
 
 def _scaled_count(carriers_by_variant: Mapping[tuple, set[str]]) -> int:
@@ -108,8 +114,8 @@ def de_novo_counts_by_gene(
         return {}
 
     by_gene = defaultdict(lambda: defaultdict(set))
-    for gene, site, calls in _variant_rows(variants):
-        for sample, _, is_de_novo in _proband_carriers(calls, parents):
+    for gene, site, calls, annotation in _variant_rows(variants):
+        for sample, _, is_de_novo, _ in _proband_carriers(calls, parents, site, annotation):
             if is_de_novo:
                 by_gene[gene][site].add(sample)
     return {gene: (len(sites), _scaled_count(sites)) for gene, sites in by_gene.items()}
@@ -133,13 +139,18 @@ def calculate_cohort_stats(
     homozygous = defaultdict(set)
     heterozygous = defaultdict(set)
     hemizygous = defaultdict(set)
-    gene_variant_probands = defaultdict(set)
+    families = dict(zip(proband_rows.individual_id.astype(str), proband_rows.family_id.astype(str)))
+    allele_probands = defaultdict(set)
+    gene_allele_families = defaultdict(set)
     compound_het_positions = defaultdict(set)
 
-    for gene, variant_id, calls in _variant_rows(variant_df):
-        for sample_id, genotype, is_de_novo in _proband_carriers(calls, proband_parents):
+    for gene, variant_id, calls, annotation in _variant_rows(variant_df):
+        carriers = _proband_carriers(calls, proband_parents, variant_id, annotation)
+        for sample_id, genotype, is_de_novo, alleles in carriers:
             variant_probands[variant_id].add(sample_id)
-            gene_variant_probands[(gene, variant_id)].add(sample_id)
+            for allele in alleles:
+                allele_probands[allele].add(sample_id)
+                gene_allele_families[(gene, allele)].add(families[sample_id])
             if is_de_novo:
                 de_novo[variant_id].add(sample_id)
 
@@ -157,9 +168,11 @@ def calculate_cohort_stats(
                 if gene in x_genes:
                     hemizygous[variant_id].add(sample_id)
 
-    recurrent = {site: ids for site, ids in variant_probands.items() if len(ids) > 1}
+    recurrent = {
+        allele: ids for allele, ids in allele_probands.items() if len({families[p] for p in ids}) > 1
+    }
     recurrent_genes = {
-        gene for (gene, _), ids in gene_variant_probands.items() if len(ids) > 1
+        gene for (gene, _), ids in gene_allele_families.items() if len(ids) > 1
     }
     compound_het_probands = {
         sample for (_, sample), loci in compound_het_positions.items() if len(loci) > 1

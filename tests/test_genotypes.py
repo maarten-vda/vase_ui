@@ -64,6 +64,15 @@ class GenotypeTests(unittest.TestCase):
                 self.assertIsNone(call.zygosity)
                 self.assertIsNone(call.allele_balance)
 
+    def test_excel_haploid_calls_and_incomplete_gt_use_the_same_counting_rules(self):
+        # An empty field in a numeric Excel column can promote integer calls to floats.
+        self.assertEqual(parse_genotype(1.0).cohort_zygosity, "Haploid alternate")
+        self.assertTrue(parse_genotype(0.0).is_reference)
+        for value in (None, float("nan"), "1/.", "0/bad", "invalid"):
+            call = parse_genotype(value)
+            self.assertFalse(call.is_cohort_carrier)
+            self.assertIsNone(call.workbook_zygosity)
+
     def test_invalid_metrics_preserve_field_positions_and_zeroes(self):
         call = parse_genotype("0/2:6,.,2:0:0", "GT:AD:DP:GQ")
         self.assertEqual(call.allele_depths, (6, None, 2))

@@ -4,9 +4,6 @@ from collections.abc import Sequence
 
 import pandas as pd
 
-from ..genotypes import PROBAND_FIELD_PATTERN
-
-
 _CORE_FREQUENCIES = ("gnomAD exomes AF", "gnomAD genomes AF", "gnomAD_AF")
 _CORE_COLUMNS = (
     "qual", "filter", "Consequence", "IMPACT", "VARIANT_CLASS", *_CORE_FREQUENCIES,
@@ -74,13 +71,8 @@ def create_core_info_table(df: pd.DataFrame, essential_columns: Sequence[str]) -
 
 
 def create_inheritance_table(df: pd.DataFrame, essential_columns: Sequence[str]) -> pd.DataFrame:
-    """Select sample display columns using the first row's raw genotype fields."""
-    sample_columns = []
-    if len(df.columns):
-        first_row = df.iloc[0]
-        for col in df.columns:
-            if PROBAND_FIELD_PATTERN.match(str(first_row[col])):
-                sample_columns.append(str(col).split("%", 1)[0])
+    """Select every PED sample paired with a raw column, including missing first calls."""
+    sample_columns = [col for col in df if f"{col}%raw" in df]
     columns = ("AC", "AN", "merged_proband_columns", *sample_columns, "INHERITANCE", "ALLELE")
     return _select_columns(df, essential_columns, columns).fillna("")
 

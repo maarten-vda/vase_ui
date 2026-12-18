@@ -116,7 +116,7 @@ def control(a):
          "With --plot-programmatic-workflow, plots/workflow.py writes this PDF once. With no inputs, stop here.")
     down(a, 510, 191, 214)
     node(a, 24, 214, 972, 104, NAVY, "loader.py", "load_go_scores",
-         "Read panel symbols and optional HPO profiles. For reports or full plots, also read undiagnosed",
+         "Load optional GenCC, panel and HPO data. For reports or full plots, also read undiagnosed",
          "family IDs and load or generate Gene Ontology scores and validation data.",
          "main() stores these inputs and the panel filter flag in a shared ReportOptions object from models.py.", jump="D")
     down(a, 510, 318, 341)
@@ -130,7 +130,7 @@ def control(a):
     down(a, 452, 516, 540)
     node(a, 49, 540, 808, 85, NAVY, "models.py", "VaseReport",
          "__post_init__() derives probands from affected == 2 and male_probands using sex == 1.",
-         "Each object holds its own sheets, pedigree, paths and a reference to the shared options.")
+         "transcripts.py checks each annotation against affected carriers before plotting and scoring.")
     down(a, 242, 625, 654)
     band(a, 49, 654, 386, "args.plots != 'none' ?", TEAL, 56)
     path(a, [(435, 682), (505, 682)], TEAL)
@@ -243,12 +243,12 @@ def reports(a):
     header(a, "C", "From family sheets to report files",
            "A prepares each sheet before comparing files. It then calls run_vase_ui.py   _write_report(report, intersection_counts).", VIOLET)
     node(a, 24, 105, 972, 86, VIOLET, "loader.py", "group_variants",
-         "Within each family, group by chrom, pos, ref and the complete alts field. Combine distinct non-null",
-         "INHERITANCE and CLIN_SIG labels. Other columns take the first transcript’s value.")
+         "Group ALT-matched rows by gene and site within each family. Combine",
+         "INHERITANCE and CLIN_SIG labels within each group. Prefer MANE Select, then VEP canonical transcripts.")
     down(a, 510, 191, 216)
     node(a, 24, 216, 972, 86, VIOLET, "annotations.py", "prepare_annotations",
-         "Normalise SWISSPROT and qual. Try SpliceAI for empty-string Gene IDs. Identify sample columns from",
-         "GT-first, slash-separated calls. parse_sample_fields() retains recognised originals in %raw columns.")
+         "Normalise SWISSPROT and qual. Try SpliceAI for empty-string Gene IDs. Match sample names to the PED.",
+         "parse_sample_fields() locates GT by FORMAT and retains original calls in %raw columns.")
     fork(a, 302, 338, color=VIOLET)
     node(a, 24, 338, 472, 106, VIOLET, "genotypes.py", "parse_genotype",
          "Read fields by FORMAT position into Genotype.",
@@ -274,8 +274,8 @@ def reports(a):
     node(a, 24, 828, 472, 152, VIOLET, "gene_statistics.py", "concatenate_dfs",
          "Count reported sites, carried alleles, families",
          "and ClinVar sites. Read complete genotypes",
-         "by FORMAT. Compare HPO terms in pairs of",
-         "carriers with phenotypes.py when supplied.",
+         "by FORMAT. Compare HPO profiles across",
+         "families with matched permutation tests.",
          "Join GO scores by accession (D).")
     node(a, 524, 828, 472, 152, VIOLET, "cohort_statistics.py", "de_novo_counts_by_gene",
          "Match both parents to sheet headers. Require",
@@ -286,11 +286,11 @@ def reports(a):
     fork(a, 980, 1013, color=VIOLET, join=True)
     node(a, 24, 1013, 972, 82, VIOLET, "intersections.py", "add_intersection_columns",
          "Add shared_gene_<file> and n_isec_<file> per peer alongside optional in_panel and _undiagnosed fields.",
-         "Apply gene_hit_rules.py to Candidate_genes only. Save the summary and any Phenotype_pairs sheets.")
+         "Evaluate rules per cohort. Save candidate lists, evidence, rule counts and optional GenCC and HPO data.")
     down(a, 510, 1095, 1118)
     node(a, 24, 1118, 972, 79, VIOLET, "cohort_statistics.py", "write_cohort_stats",
          "3    calculate_cohort_stats() uses PED relationships and merged2. Count sites and proband–site pairs by",
-         "zygosity and de novo status. Sites with >1 carrier proband are recurrent. Write <stem>_stats.tsv.")
+         "zygosity and de novo status. Recurrence requires the same ALT in ≥2 families. Write <stem>_stats.tsv.")
     down(a, 510, 1197, 1220)
     node(a, 24, 1220, 972, 76, RUST, "reports/html.py", "generate_per_gene_html",
          "4    Use formatted variants, per-gene statistics and any selected subset to build gene sections.",
@@ -481,7 +481,7 @@ def draw_overview() -> Figure:
     group(1067, 636, 702, 260, "Gene and cohort analysis", VIOLET, [
         ("intersections.py", "phenotypes.py"),
         ("gene_statistics.py", "cohort_statistics.py"),
-        ("gene_hit_rules.py",),
+        ("gene_hit_rules.py", "gencc.py", "transcripts.py"),
     ])
     down(ax, 1067, 896, 914, RUST)
     group(1067, 914, 702, 212, "HTML reports", RUST, [

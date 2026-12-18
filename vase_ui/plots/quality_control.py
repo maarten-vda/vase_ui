@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..genotypes import parse_genotype
+from ..transcripts import ALT_INDICES, matching_indices
 from . import common
 
 if TYPE_CHECKING:
@@ -49,12 +50,12 @@ def carrier_calls(
         if not samples or 'FORMAT' not in df or df.empty:
             continue
         gene_column = 'SYMBOL' if 'SYMBOL' in df else 'Gene'
-        columns = common.VARIANT + ['FORMAT', gene_column, 'INHERITANCE', *samples]
+        columns = common.VARIANT + ['FORMAT', gene_column, 'INHERITANCE', ALT_INDICES, *samples]
         rows = df.reindex(columns=columns).itertuples(index=False, name=None)
-        for chrom, pos, ref, alts, fmt, symbol, model, *raw in rows:
+        for chrom, pos, ref, alts, fmt, symbol, model, annotated, *raw in rows:
             for sample, value in zip(samples, raw):
                 genotype = parse_genotype(value, fmt, last_field=True)
-                if not genotype.is_carrier:
+                if not matching_indices(genotype.alternate_indices, annotated):
                     continue
                 key = (str(sample), (chrom, pos, ref, alts))
                 call = calls.get(key)

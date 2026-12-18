@@ -33,8 +33,8 @@ _METHODS = {
     'zygosity': 'Each fully called alternate genotype contributes once per proband and site.',
     'variants_per_proband': 'Each distinct site was counted once per affected carrier. Probands '
                             'present on worksheets with no carried variants are included.',
-    'recurrence': 'Sites are grouped by the number of affected carriers. Variant counts are '
-                  'shown on a logarithmic scale.',
+    'recurrence': 'Sites are grouped by the number of affected carriers, including siblings. '
+                  'Each site combines all reported ALTs. Site counts use a logarithmic scale.',
     'top_genes': 'An affected carrier contributes once per gene across all reported variants.',
     'inheritance_by_proband': 'Each proband–site observation contributes once. VASE models '
                               'describe search criteria and do not establish inheritance.',
@@ -109,7 +109,7 @@ _SHORT_TITLES = {
     'allele_balance': 'Allele balance',
     'depth_vs_balance': 'Depth and allele balance',
     'variants_per_proband': 'Variant burden',
-    'recurrence': 'Variant recurrence',
+    'recurrence': 'Carriers per reported site',
     'variant_type': 'Variant types',
     'zygosity': 'Carrier zygosity',
 }

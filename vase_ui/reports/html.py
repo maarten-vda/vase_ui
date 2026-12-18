@@ -72,15 +72,6 @@ def dataframe_to_html_table(df: pd.DataFrame) -> str:
     return f"<thead><tr>{headers}</tr></thead><tbody>\n{body}</tbody>"
 
 
-def is_valid_integer(value: object) -> bool:
-    """Preserve the report's existing numeric family ID test for headings."""
-    try:
-        int(value)
-        return True
-    except (ValueError, TypeError):
-        return False
-
-
 def _mean_go_enrichment(stats: pd.DataFrame) -> float | str:
     """The HTML header averages all three scores, including recorded zeroes."""
     mean = mean_go_score(*(stats[f"{aspect}_enrichment"].iloc[0] for aspect in "fpc"))
@@ -96,7 +87,6 @@ def generate_per_view_header(
     per_gene_undiag_df_line: pd.DataFrame | None,
 ) -> str:
     """Open the selected section and display its existing family or gene statistics."""
-    heading_label = "family ID" if is_valid_integer(sheet_name) else "gene"
     if per_gene_df_line is not None:
         n_recurrent = per_gene_df_line["n_recurrent"].iloc[0]
         if per_gene_undiag_df_line is None:
@@ -111,7 +101,7 @@ def generate_per_view_header(
         <!-- Statistics Section -->
         <section class="stats-grid">
         <div class="grid-item merged-header">
-        Variant Statistics for {heading_label} {sheet_name}
+        Variant Statistics for gene {sheet_name}
         </div>
         <div class="grid-item">
         <span class="stat-number">{variant_count}</span>
@@ -127,11 +117,11 @@ def generate_per_view_header(
         </div>
         <div class="grid-item">
         <span class="stat-number">{n_recurrent}</span>
-        <span class="stat-label">Recurrent Variants</span>
+        <span class="stat-label">Recurrent Alleles</span>
         </div>
         <div class="grid-item">
         <span class="stat-number">{n_recurrent_undiagnosed}</span>
-        <span class="stat-label">Recurrent Undiagnosed Variants</span>
+        <span class="stat-label">Recurrent Alleles in Undiagnosed Families</span>
         </div>
         <div class="grid-item">
         <span class="stat-number">{mean_go_enrichment}</span>
@@ -143,7 +133,7 @@ def generate_per_view_header(
                 <!-- Statistics Section -->
                 <section class="stats">
                     <div class="stat-item">
-                        <h2 style="font-size: 1.5em; color: white;">Variant Statistics for {heading_label} {sheet_name}</h2>
+                        <h2 style="font-size: 1.5em; color: white;">Variant Statistics for family ID {sheet_name}</h2>
                     </div>
                     <div class="stat-item">
                         <span class="stat-number">{variant_count}</span>
@@ -264,10 +254,16 @@ def _render_section(
 ) -> str:
     """Keep the same row order across the tables used by the interactive filters."""
     tables = create_annotation_tables(df, essential_columns)
-    passed = (df["filter"] == "PASS").sum()
-    failed = (df["filter"] != "PASS").sum()
+    # Overlapping genes share a site in a family. Gene sections retain the
+    # distinct family observations for that gene, even at the same site.
+    filters = df["filter"]
+    site = ["chrom", "pos", "ref", "alts"]
+    if stats is None and set(site).issubset(df):
+        filters = filters[~df.duplicated(site)]
+    passed = (filters == "PASS").sum()
+    failed = (filters != "PASS").sum()
     return generate_variant_report_html(
-        str(len(df)), str(passed), str(failed), *tables, name, stats, undiagnosed_stats
+        str(len(filters)), str(passed), str(failed), *tables, name, stats, undiagnosed_stats
     )
 
 

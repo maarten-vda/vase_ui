@@ -44,7 +44,7 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(clean.at[0, "UniProt"], "P123")
 
         html = generate_html_table_section(format_annotations(clean), "F")
-        self.assertIn("Heterozygous<br>15 WT reads, 8 MUT reads<br>Genotype Quality: 85<br>", html)
+        self.assertIn("Heterozygous<br>15 WT reads, 5 ALT 2 reads<br>Genotype Quality: 85<br>", html)
         self.assertIn("missense<br>splice", html)
         self.assertIn("Acceptor Gain:0.50<br>Donor Loss:0.2<br>", html)
         self.assertIn("-1 (R)", html)
@@ -63,7 +63,7 @@ class AnnotationTests(unittest.TestCase):
             "1-1-A-G", "1-2-A-C,G", "1-3-A-C", "1-4-A-G",
             "1-5-A-C", "1-6-A-C,G", "1-7-A-C,G",
         ])
-        self.assertEqual(clean["P%raw"].tolist()[2:5], ["", "", ""])
+        self.assertEqual(clean["P%raw"].tolist(), frame["P"].tolist())
         variants, stats, _, _ = concatenate_dfs(
             {"F": clean}, {"P"}, set(), x_genes=set(), gene_map={"ABC": "P123"}, uniprot_db={}
         )
@@ -75,8 +75,9 @@ class AnnotationTests(unittest.TestCase):
             "sex": 2, "affected": 2,
         }])
         cohort = dict(calculate_cohort_stats(ped, {"F": {"P"}}, variants, x_genes=set()))
-        self.assertEqual(cohort["Number of unique variants"], 2)
-        self.assertEqual(cohort["Number of unique heterozygous variants"], 2)
+        self.assertEqual(cohort["Number of unique variants"], 4)
+        self.assertEqual(cohort["Number of unique heterozygous variants"], 3)
+        self.assertEqual(cohort["Number of unique homozygous variants"], 1)
         self.assertEqual(cohort["Number of compound heterozygous probands"], 1)
 
     def test_quality_conversion_precedes_blank_normalisation_per_sheet(self):

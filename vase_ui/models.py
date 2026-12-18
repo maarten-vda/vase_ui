@@ -25,6 +25,9 @@ class ReportOptions:
     phenotypes: PhenotypeProfiles | None = None
     offline: bool = False
     gene_hit_rules: GeneHitRules | None = None
+    phenotype_permutations: int = 10000
+    phenotype_seed: int = 0
+    gencc: pd.DataFrame | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -38,13 +41,13 @@ class VaseReport:
     options: ReportOptions = field(default_factory=ReportOptions)
     n_input_genes: int | None = None
     predictor_means: pd.DataFrame | None = None
+    undiagnosed_predictor_means: pd.DataFrame | None = None
     probands: frozenset[str] = field(init=False)
     male_probands: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        # Keep the worksheet and plot selection rules. The cohort TSV applies
-        # its own numeric coercion to the complete PED, including parent rows.
-        affected = self.pedigree["affected"].eq(2)
-        male = self.pedigree["sex"].eq(1)
-        self.probands = frozenset(self.pedigree.loc[affected, "individual_id"])
-        self.male_probands = frozenset(self.pedigree.loc[affected & male, "individual_id"])
+        affected = pd.to_numeric(self.pedigree["affected"], errors="coerce").eq(2)
+        male = pd.to_numeric(self.pedigree["sex"], errors="coerce").eq(1)
+        individuals = self.pedigree["individual_id"].astype(str)
+        self.probands = frozenset(individuals[affected])
+        self.male_probands = frozenset(individuals[affected & male])

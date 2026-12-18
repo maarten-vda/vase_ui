@@ -10,6 +10,7 @@ import re
 
 import pandas as pd
 
+from .gencc import GENCC_FLAGS, GENCC_LABELS
 from .reference_data import DATA_DIR
 
 
@@ -27,10 +28,13 @@ CANDIDATE_COLUMNS = {
     "mean_phenotype_similarity": "mean_HPO_overlap",
 }
 _PREDICTORS = {"mean_AlphaMissense": "AlphaMissense", "mean_ESM1b": "ESM1b"}
-_TEXT = {"Gene", "uniprot", "full_name"}
+_TEXT = {"Gene", "uniprot", "full_name", *GENCC_LABELS}
+_BOOLEANS = {"in_panel", *GENCC_FLAGS}
 _SUBSET_FIELDS = {
     "total_n_variants", "n_unique_variants", "n_de_novo_calls", "n_clinvar_pathogenic",
     "n_het_probands", "n_phenotype_pairs", "mean_phenotype_similarity",
+    "expected_HPO_overlap", "HPO_overlap_difference", "HPO_empirical_p", "HPO_FDR",
+    "n_phenotyped_families",
     *(name for name in CANDIDATE_COLUMNS if name.startswith("n_")),
 }
 
@@ -38,7 +42,7 @@ _SUBSET_FIELDS = {
 def _column_names(workbooks: Iterable[str]) -> dict[str, str]:
     """Accept summary headers and the shorter aliases on the candidate sheet."""
     names = {
-        *_TEXT, *_PREDICTORS, "gene_length", "in_panel", "f_enrichment",
+        *_TEXT, *_BOOLEANS, *_PREDICTORS, "gene_length", "f_enrichment",
         "p_enrichment", "c_enrichment", "mean_go_enrichment", *_SUBSET_FIELDS,
     }
     aliases = {name: name for name in names}
@@ -58,6 +62,7 @@ class _Columns:
     def __init__(self, summary: pd.DataFrame, predictors: pd.DataFrame):
         self.index = summary.index
         self.summary = summary
+        self.genes = summary.get("Gene", pd.Series(index=self.index, dtype="string"))
         self.predictors = predictors
         self.cache: dict[str, pd.Series] = {}
 
@@ -69,14 +74,14 @@ class _Columns:
     def _read(self, name: str) -> pd.Series:
         if name in _PREDICTORS:
             scores = self.predictors.get(_PREDICTORS[name])
-            raw = self.summary["Gene"].map(scores) if scores is not None else None
+            raw = self.genes.map(scores) if scores is not None else None
         else:
             raw = self.summary.get(name)
         if name in _TEXT:
             text = pd.Series(raw, index=self.index, dtype="string")
             text = text.mask(text.str.strip().eq(""))
             return text.str.strip().str.upper() if name == "Gene" else text
-        if name == "in_panel" or name.startswith("shared_gene_"):
+        if name in _BOOLEANS or name.startswith("shared_gene_"):
             return pd.Series(raw, index=self.index, dtype="boolean")
         values = pd.to_numeric(pd.Series(raw, index=self.index), errors="coerce").astype("Float64")
         # Preserve strict cutoffs when averaging introduces floating-point noise.
@@ -194,18 +199,78 @@ def _parse(line: str, names: dict[str, str]) -> ast.expr:
 
 
 @dataclass(frozen=True, slots=True)
+class _Rule:
+    name: str
+    expression: str
+    condition: ast.expr
+
+
+def _match_names(matches: pd.DataFrame) -> list[str]:
+    """Collect every matching rule in file order, regardless of the summary index."""
+    names = [[] for _ in range(len(matches))]
+    for rule, mask in matches.items():
+        for position in mask.to_numpy(dtype=bool).nonzero()[0]:
+            names[position].append(rule)
+    return ["; ".join(row) for row in names]
+
+
+@dataclass(frozen=True, slots=True)
 class GeneHitRules:
-    include: tuple[ast.expr, ...]
-    exclude: tuple[ast.expr, ...]
+    include: tuple[_Rule, ...]
+    exclude: tuple[_Rule, ...]
 
     def select(self, summary: pd.DataFrame, predictors: pd.DataFrame) -> pd.Series:
+        return self.evaluate(summary, predictors)[0]
+
+    def evaluate(
+        self, summary: pd.DataFrame, predictors: pd.DataFrame, cohort: str = "all",
+    ) -> tuple[pd.Series, pd.DataFrame, pd.DataFrame]:
+        """Return the final mask, evidence aligned to summary rows and one row per rule.
+
+        Count unknown results before treating them as non-matches for selection.
+        A rule's unique contribution is the number of final decisions that would
+        change if that rule alone were removed.
+        """
         columns = _Columns(summary, predictors)
-        selected = pd.Series(False, index=summary.index, dtype="boolean")
-        for rule in self.include:
-            selected |= _predicate(rule, columns).fillna(False)
-        for rule in self.exclude:
-            selected &= ~_predicate(rule, columns).fillna(False)
-        return selected
+        results = {rule.name: _predicate(rule.condition, columns)
+                   for rule in (*self.include, *self.exclude)}
+
+        def matches(rules: tuple[_Rule, ...]) -> pd.DataFrame:
+            return pd.DataFrame(
+                {rule.name: results[rule.name].fillna(False) for rule in rules},
+                index=summary.index,
+            )
+
+        inclusions, exclusions = matches(self.include), matches(self.exclude)
+        hits = inclusions.sum(axis=1).astype("int64")
+        vetoes = exclusions.sum(axis=1).astype("int64")
+        selected = (hits.gt(0) & vetoes.eq(0)).astype("boolean")
+        excluded = hits.gt(0) & vetoes.gt(0)
+        evidence = pd.DataFrame({
+            "cohort": cohort, "Gene": columns.genes,
+            "matched_rules": _match_names(inclusions),
+            "exclusion_rules": _match_names(exclusions),
+            "n_matched_rules": hits, "selected": selected,
+            **{name: values for name, values in columns.cache.items() if name != "Gene"},
+        }, index=summary.index)
+
+        rows = []
+        for kind, rules, unique in (
+            ("include", self.include, selected & hits.eq(1)),
+            ("exclude", self.exclude, excluded & vetoes.eq(1)),
+        ):
+            for rule in rules:
+                result = results[rule.name]
+                rows.append({
+                    "cohort": cohort, "rule": rule.name, "type": kind,
+                    "expression": rule.expression, "n_genes": len(summary),
+                    "n_passed": int(result.sum()), "n_failed": int((~result).sum()),
+                    "n_missing": int(result.isna().sum()),
+                    "n_selected": int((result & selected).sum()),
+                    "n_excluded": int((result & excluded).sum()),
+                    "n_unique": int((result & unique).sum()),
+                })
+        return selected, evidence, pd.DataFrame(rows)
 
 
 def load_gene_hit_rules(path: str | Path | None = None, *, workbooks: Iterable[str] = ()) -> GeneHitRules:
@@ -214,18 +279,42 @@ def load_gene_hit_rules(path: str | Path | None = None, *, workbooks: Iterable[s
     names = _column_names(workbooks)
     include, exclude = [], []
     empty = _Columns(pd.DataFrame(), pd.DataFrame())
+    used_names = set()
+    pending_name, header_line = None, 0
     for number, raw in enumerate(source.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        if line.startswith("["):
+            if pending_name is not None:
+                raise ValueError(f"{source}:{header_line}: expected an expression after [{pending_name}]")
+            header = re.fullmatch(r"\[([^\[\]]*)\]\s*(?:#.*)?", line)
+            if not header or not header[1].strip():
+                raise ValueError(f"{source}:{number}: expected a non-empty [rule name]")
+            pending_name, header_line = header[1].strip(), number
+            continue
+        name = pending_name or f"Rule {number}"
+        if name.casefold() in used_names:
+            location = header_line if pending_name else number
+            raise ValueError(f"{source}:{location}: duplicate rule name {name!r}")
+        used_names.add(name.casefold())
+        pending_name = None
         prefix = re.match(r"EXCLUDE\b\s*", line, re.IGNORECASE)
+        expression = line[prefix.end():] if prefix else line
+        # Omit trailing comments while retaining '#' within quoted strings and headers.
+        for token in _TOKEN.finditer(expression):
+            if token.group().startswith("#"):
+                expression = expression[:token.start()].rstrip()
+                break
         try:
-            expr = _parse(line[prefix.end():] if prefix else line, names)
+            expr = _parse(expression, names)
             _predicate(expr, empty)
         except (SyntaxError, ValueError, TypeError, OverflowError, RecursionError) as error:
             detail = error.msg if isinstance(error, SyntaxError) else str(error)
             raise ValueError(f"{source}:{number}: {detail}") from error
-        (exclude if prefix else include).append(expr)
+        (exclude if prefix else include).append(_Rule(name, expression, expr))
+    if pending_name is not None:
+        raise ValueError(f"{source}:{header_line}: expected an expression after [{pending_name}]")
     if not include:
         raise ValueError(f"{source}: expected at least one inclusion rule")
     return GeneHitRules(tuple(include), tuple(exclude))

@@ -114,7 +114,21 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["A"]["n_unique_alleles"], 4)
         self.assertEqual(stats["A"]["n_families"], 1)
 
-    def test_combined_rows_keep_sample_text_and_count_recurrent_sites_per_gene(self):
+    def test_recurrence_resolves_alleles_before_comparing_distinct_families(self):
+        first = family_frame("P1", [("A", 1, "0/1"), ("A", 2, "1/2"), ("A", 3, "0/1"),
+                                    ("A", 4, "0/1"), ("A", 5, "0/1"), ("A", 6, "0/1")])
+        first["Sibling"] = "0/1"
+        second = family_frame("P2", [("A", 1, "0/2"), ("A", 2, "2|1"), ("A", 3, "2|0"),
+                                     ("A", 4, "1"), ("A", 5, "1/."), ("A", 6, "1/3")])
+        second["alts"] = ["C,G", "C,G", "G,C", "C", "C,G", "C,G"]
+        third = family_frame("P3", [("A", 4, "0/1")])
+        _, stats, _, _ = self.summarize(
+            {"F1": first, "F2": second, "F3": third}, proband_ids={"P1", "Sibling", "P2", "P3"}
+        )
+        # Two ALTs recur at 2, C recurs at 3 and C occurs in all three families at 4.
+        self.assertEqual(stats["A"]["n_recurrent"], 4)
+
+    def test_combined_rows_keep_sample_text_and_count_recurrent_alleles_per_gene(self):
         variants, stats, genes, missing = self.summarize(self.sheets)
         self.assertEqual((genes, missing), (3, ""))
         self.assertEqual(variants["Gene"].tolist(), ["B", "A", "A", "B", "C"])
@@ -124,7 +138,7 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertNotIn("P2", variants)
         self.assertIn("merged2", self.sheets["F1"])
         self.assertEqual(stats["A"]["total_n_variants"], 2)
-        self.assertEqual(stats["A"]["n_recurrent"], 1)
+        self.assertEqual(stats["A"]["n_recurrent"], 0)
         self.assertEqual(stats["B"]["n_recurrent"], 1)
         self.assertEqual(stats["B"]["n_chrX_hemizygotes"], 1)
         self.assertEqual(stats["C"]["gene_length"], 0)
@@ -224,6 +238,8 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(frame["n_families_undiagnosed"].tolist(), [1, 1, 0])
         self.assertEqual(frame["n_unique_variants_undiagnosed"].tolist(), [1, 1, 0])
         self.assertEqual(frame["n_unique_alleles_undiagnosed"].tolist(), [1, 1, 0])
+        self.assertEqual(frame["n_recurrent"].tolist(), [0, 1, 0])
+        self.assertEqual(frame["n_recurrent_undiagnosed"].tolist(), [0, 0, 0])
         self.assertEqual(frame["shared_gene_z.xlsx"].tolist(), [True, False, False])
         for column in header:
             if column.endswith("_undiagnosed"):
@@ -239,10 +255,14 @@ class GeneStatisticsTests(unittest.TestCase):
             variants, frame, subset, subset_frame = generate_per_gene_df(
                 self.sheets, ["absent"], Path(directory) / "genes.xlsx", summarize=self.summarize
             )
-        self.assertNotIn("undiagnosed_variant", variants)
+            self.assertTrue(pd.read_excel(
+                Path(directory) / "genes.xlsx", sheet_name="Candidate_genes_undiagnosed"
+            ).empty)
+        self.assertFalse(variants["undiagnosed_variant"].any())
         self.assertFalse(any(column.endswith("_undiagnosed") for column in frame))
         self.assertEqual(subset.shape, (0, 0))
-        self.assertEqual(subset_frame.shape, (0, 0))
+        self.assertEqual(list(subset_frame), ["Gene"])
+        self.assertTrue(subset_frame.empty)
 
     def test_selected_families_without_retained_sites_still_get_zero_counts(self):
         sheets = {"F1": self.sheets["F1"].iloc[:0], "F2": self.sheets["F2"]}
