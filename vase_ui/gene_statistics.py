@@ -10,7 +10,7 @@ import pandas as pd
 from . import reference_data
 from .annotations import clinvar_labels
 from .cohort_statistics import de_novo_counts_by_gene
-from .gene_hit_rules import CANDIDATE_COLUMNS, GeneHitRules, load_gene_hit_rules
+from .gene_hit_rules import CANDIDATE_COLUMNS, GeneHitRules, is_boolean_field, load_gene_hit_rules
 from .gencc import GENCC_FLAGS, GENCC_LABELS, annotate_gencc
 from .genotypes import Genotype, parse_genotype, sample_calls
 from .go_validation import mean_go_score
@@ -333,12 +333,15 @@ def _add_undiagnosed_counts(stats: GeneStatistics, subset: GeneStatistics) -> No
 def candidate_genes(
     per_gene: pd.DataFrame, predictor_means: pd.DataFrame, gene_hit_rules: GeneHitRules | None = None,
 ) -> pd.DataFrame:
-    """Select from all summary statistics and return the fixed candidate worksheet columns."""
+    """Return selected genes with their matching rules and rule inputs."""
     rules = gene_hit_rules if gene_hit_rules is not None else load_gene_hit_rules()
-    return _candidate_sheet(per_gene, rules.select(per_gene, predictor_means))
+    selected, evidence, _ = rules.evaluate(per_gene, predictor_means)
+    return _candidate_sheet(per_gene, selected, evidence)
 
 
-def _candidate_sheet(per_gene: pd.DataFrame, selected: pd.Series) -> pd.DataFrame:
+def _candidate_sheet(
+    per_gene: pd.DataFrame, selected: pd.Series, evidence: pd.DataFrame,
+) -> pd.DataFrame:
     columns = list(CANDIDATE_COLUMNS)
     for field in (*_HUMAP_FIELDS, *GENCC_FLAGS, *GENCC_LABELS,
                   "n_phenotyped_families", "n_phenotype_pairs", "expected_HPO_overlap",
@@ -347,7 +350,9 @@ def _candidate_sheet(per_gene: pd.DataFrame, selected: pd.Series) -> pd.DataFram
             columns.append(field)
     genes = per_gene.loc[selected].reindex(columns=columns).rename(columns=CANDIDATE_COLUMNS)
     genes["mean_go_enrichment"] = pd.to_numeric(genes["mean_go_enrichment"], errors="coerce")
-    return genes
+    # Compare source names before applying the shorter candidate column aliases.
+    extra = [field for field in evidence if field not in columns]
+    return pd.concat([genes, evidence.loc[selected, extra]], axis=1)
 
 
 def _write_gene_workbook(
@@ -359,6 +364,7 @@ def _write_gene_workbook(
     from openpyxl.styles import Font
     from openpyxl.utils import get_column_letter
 
+    flag_values = {0: False, 1: True, "0": False, "1": True, "false": False, "true": True}
     book = Workbook(write_only=True)
     for name, frame in sheets.items():
         sheet = book.create_sheet(name)
@@ -372,8 +378,15 @@ def _write_gene_workbook(
         for cell in headers:
             cell.font = Font(bold=True)
         sheet.append(headers)
+        flags = [i for i, column in enumerate(frame.columns)
+                 if column == "selected" or is_boolean_field(column)]
         for row in frame.itertuples(index=False, name=None):
-            sheet.append([None if pd.isna(v) else v.item() if isinstance(v, np.generic) else v for v in row])
+            values = [None if pd.isna(v) else v.item() if isinstance(v, np.generic) else v for v in row]
+            for i in flags:
+                value = values[i]
+                if value is not None:
+                    values[i] = flag_values[value.casefold() if isinstance(value, str) else value]
+            sheet.append(values)
     if analysis is not None:
         write_phenotype_sheets(book, analysis)
     book.save(output)
@@ -430,24 +443,24 @@ def generate_per_gene_df(
                     columns.append(f"{column}_undiagnosed")
         per_gene = per_gene[columns]
 
-    gencc_details = annotate_gencc(per_gene, gencc) if gencc is not None else None
+    if gencc is not None:
+        annotate_gencc(per_gene, gencc)
     add_intersection_columns(per_gene, intersection_counts or {})
     if predictor_means is None:
         predictor_means = candidate_predictor_means(dfs.values())
     rules = gene_hit_rules if gene_hit_rules is not None else load_gene_hit_rules()
     sheets = {"Sheet1": per_gene}
-    evidence, summaries = [], []
+    summaries = []
 
     def evaluate(frame: pd.DataFrame, predictors: pd.DataFrame, cohort: str, sheet: str) -> None:
         mask, matches, counts = rules.evaluate(frame, predictors, cohort)
-        sheets[sheet] = _candidate_sheet(frame, mask)
+        sheets[sheet] = _candidate_sheet(frame, mask, matches)
         if cohort_counts is not None:
             totals = {"genes_evaluated": len(frame), "candidate_genes": len(sheets[sheet]),
                       "excluded_hits": int((matches.n_matched_rules.gt(0) & ~mask).sum())}
             if phenotypes_enabled:
                 totals["genes_with_hpo_test"] = int(frame["HPO_empirical_p"].count()) if len(frame) else 0
             cohort_counts[cohort] = totals
-        evidence.append(matches.loc[matches.n_matched_rules.gt(0)])
         summaries.append(counts)
 
     phenotypes_enabled = getattr(stats, "analysis", None) is not None
@@ -469,10 +482,7 @@ def generate_per_gene_df(
                     subset_rules[field] = subset_rules[source]
         add_intersection_columns(subset_rules, undiagnosed_intersections or {})
         evaluate(subset_rules, undiagnosed_predictor_means, "undiagnosed", "Candidate_genes_undiagnosed")
-    sheets["candidate_evidence"] = pd.concat(evidence, ignore_index=True)
     sheets["rule_summary"] = pd.concat(summaries, ignore_index=True)
-    if gencc_details is not None:
-        sheets["GenCC"] = gencc_details
     _write_gene_workbook(output, sheets, getattr(stats, "analysis", None))
     print(f"Per-gene statistics saved to {output}")
 

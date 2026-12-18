@@ -46,13 +46,13 @@ The default rules exclude OBSCN, PLEC, NEB, SYNE1, MACF1 and TTN. All other gene
 
 `n_alts` counts distinct carried ALT alleles. `n_de_novos` counts distinct de novo sites. The combined threshold adds `n_comp_hets` (probands) to `n_homs` (proband–site calls). The sum can include multiple observations from one person. `n_hemizygotes` counts male haploid or homozygous alternate calls in X-linked genes, also by proband and site. `mean_HPO_overlap` is the mean pairwise Jaccard similarity. Unavailable GO or HPO means are blank.
 
-For the predictor rule, each distinct site contributes once per gene in the cohort being evaluated. VASE UI takes the highest AlphaMissense and lowest ESM1b score across transcript annotations at each site, then averages available sites separately for each predictor. Missing scores cannot satisfy a threshold. The `candidate_evidence` sheet records one row per gene and cohort matching an inclusion rule, including matches overridden by an exclusion. It lists all matching rule names, the values used to evaluate the rules and the final selection flag. Short aliases in rules appear under their source column names in the evidence table.
+For the predictor rule, each distinct site contributes once per gene in the cohort being evaluated. VASE UI takes the highest AlphaMissense and lowest ESM1b score across transcript annotations at each site, then averages available sites separately for each predictor. Missing scores cannot satisfy a threshold. Each candidate sheet includes the cohort, matching rule names (`matched_rules`), match count (`n_matched_rules`), exclusion rules, selection flag and values used by the rules. Existing candidate columns retain their short names and appear only once. Only selected genes appear on these sheets, so `selected` is TRUE and `exclusion_rules` is blank. The rule summary counts excluded matches.
 
 The `rule_summary` sheet records the name and expression of each rule for each cohort. `n_passed`, `n_failed` and `n_missing` partition the evaluated genes by the result of the whole expression. For exclusions, a pass means the exclusion condition matched. `n_selected` and `n_excluded` count matching genes that reached the final list or were vetoed after matching an inclusion rule. `n_unique` counts decisions that would change if that rule alone were removed. A gene can match several rules, so counts across rules can overlap.
 
 #### Custom gene hit rules
 
-Copy the default file to keep its exclusions, edit the copy, then pass it with `--gene-hit-rules`. A custom file **replaces all default rules and exclusions** for every input workbook in that run. It controls both candidate lists and their evidence and summary sheets. The full gene summary remains available.
+Copy the default file to keep its exclusions, edit the copy, then pass it with `--gene-hit-rules`. A custom file **replaces all default rules and exclusions** for every input workbook in that run. It controls both candidate lists, their evidence columns and the rule summary. The full gene summary remains available.
 
     cp data/default_candidate_genes.rules my_genes.rules
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
@@ -91,7 +91,7 @@ VASE UI matches `gene_symbol` to the workbook symbol, ignoring case and surround
 
 The flags apply across diseases. A disputed or refuted submission remains visible and does not cancel a positive submission. FALSE means the threshold was unmet in this release, including when the symbol was absent. It cannot establish novelty. The combined lists are sorted independently, so their entries cannot be paired by position.
 
-The separate `GenCC` worksheet retains the disease, inheritance mode, evidence level and submitter together for each matching submission, with identifiers, version and date when supplied. Use it to check disagreements between submitters and distinguish different diseases associated with the same gene. No gene is excluded on the basis of GenCC unless a custom rule explicitly requests it. If no local reference is available, GenCC fields are unavailable to rules. An explicit path to an invalid file raises an error.
+Use the original GenCC TSV to check individual submissions and resolve which classifications belong to each disease. No gene is excluded on the basis of GenCC unless a custom rule explicitly requests it. If no local reference is available, GenCC fields are unavailable to rules. An explicit path to an invalid file raises an error.
 
 ### Comparing phenotypes offline
 
@@ -146,7 +146,7 @@ Basic mode writes figures beside the reports. Full mode places all available fig
 | `quality_control` | Carrier read depth, genotype quality, REF/ALT allele balance, depth versus balance, variant QUAL |
 | `variant_characteristics` | Genome density, variant type, transitions and transversions, signed indel length, zygosity, consequence, impact, VASE inheritance model and ClinVar significance |
 | `pathogenicity` | Available CADD PHRED, AlphaMissense, REVEL, SpliceAI, ESM1b, VARITY-R, SIFT, PolyPhen, LOEUF and pLI distributions and Spearman correlations |
-| `population_frequency` | gnomAD exome and genome frequency distributions on log scales with zero and missing counts shown separately |
+| `population_frequency` | gnomAD exome and genome frequency distributions on log scales with missing frequencies counted as zero |
 | `cohort_statistics` | Variants per proband, recurrence, top genes by distinct carrier count, inheritance by ranked proband and annotation completeness |
 | `gene_discovery` | Family recurrence against distinct sites, candidate filtering, highest GO means and, when available, training terms, held-out ranks and validation curve |
 | `multi_panel` | In publication and thesis styles, combined figures for groups with at least two available plots |
@@ -160,7 +160,7 @@ The gene recurrence scatter plot counts families with affected carriers on the h
 
 Allele balance uses called ALT depth divided by REF plus called ALT depth for REF/ALT heterozygotes with usable AD. Proband ranks hide sample IDs. Each carrier call contributes once to the stacked plot, with overlapping VASE models grouped together. VASE models describe the search criteria and do not establish inheritance.
 
-The balance histogram and the depth–balance plot mark equal REF and ALT contributions at 0.5. The SNV substitution figure gives the transition/transversion ratio, which is undefined when no transversions are present. The gnomAD plots separate recorded zeros in a hatched bar alongside the log-scale distribution of positive frequencies. Missing values are counted separately.
+The balance histogram and the depth–balance plot mark equal REF and ALT contributions at 0.5. The SNV substitution figure gives the transition/transversion ratio, which is undefined when no transversions are present. The gnomAD plots count missing frequencies as AF = 0 in the hatched bar and show positive frequencies on a log scale. The subtitle reports how many values in the zero bar were missing.
 
 The variant quality (QUAL) histogram spans 0–10,000 in bins of 5. Scores above 10,000 enter the final bin and the subtitle reports how many were capped. The median uses the original scores. The recurrence histogram shows carrier probands per reported site, including siblings, with a logarithmic scale for the site count. Use `n_recurrent` for the cross-family allele count.
 
@@ -497,7 +497,7 @@ For display within a gene and site, a nonempty `MANE_SELECT` accession takes pri
 
 **Genotype eligibility.** Family, individual and parental identifiers are read as text. PED IDs should be unique per individual in each workbook and zero-padded worksheet headers should be stored as text. Sample discovery uses PED identifiers. GT, AD, DP and GQ are read by FORMAT position, including GT-only, haploid, phased and non-leading GT. Previously, the HTML, de novo and TSV paths recognised only a subset of slash-separated GT-first strings. Workbook and cohort discovery counts now require complete alternate calls. De novo patterns require two distinct parents with complete reference calls. Partial genotypes remain visible and can contribute to depth plots when a called ALT and usable DP are present.
 
-**Missing frequencies and zeroes.** The HTML core and population-frequency tables still replace blank frequency strings with 0.0 for display. A displayed zero may therefore mean that no annotation was supplied. Check the source workbook before interpreting absence in a population. The frequency plots use the original worksheets and distinguish missing values from recorded zeros. The per-gene workbook now fills absent subset counts with zero while leaving unavailable GO and phenotype means blank.
+**Missing frequencies and zeroes.** The HTML core and population-frequency tables still replace blank frequency strings with 0.0 for display. A displayed zero may therefore mean that no annotation was supplied. Check the source workbook before interpreting absence in a population. The frequency plots include missing values in the zero bar without changing annotation completeness. The per-gene workbook now fills absent subset counts with zero while leaving unavailable GO and phenotype means blank.
 
 The two bundled UniProt files with `.json` names contain Python literals. Loading the larger file for the first report can use several GiB of memory. The loader caches it for subsequent workbooks in the same process. For reproducible GO scores, retain the GO annotation and ontology versions used to produce the TSV.
 

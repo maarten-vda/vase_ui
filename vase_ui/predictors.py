@@ -72,7 +72,8 @@ def score_table(rows: pd.DataFrame) -> pd.DataFrame:
         series = pd.Series(values, index=rows.index)
         if name.startswith("gnomAD"):
             series = series.where(series.between(0, 1))
-        if series.notna().any():
+        # Keep present but entirely missing frequency fields for the zero bar.
+        if name.startswith("gnomAD") or series.notna().any():
             grouped = series.groupby(level=list(range(rows.index.nlevels)))
             result[name] = grouped.min() if reducer is min else grouped.max()
     return pd.DataFrame(result)

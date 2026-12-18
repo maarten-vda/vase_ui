@@ -39,6 +39,11 @@ _SUBSET_FIELDS = {
 }
 
 
+def is_boolean_field(name: str) -> bool:
+    """Identify boolean gene annotations shared by candidate rules and Excel output."""
+    return name in _BOOLEANS or name.startswith("shared_gene_")
+
+
 def _column_names(workbooks: Iterable[str]) -> dict[str, str]:
     """Accept summary headers and the shorter aliases on the candidate sheet."""
     names = {
@@ -81,7 +86,7 @@ class _Columns:
             text = pd.Series(raw, index=self.index, dtype="string")
             text = text.mask(text.str.strip().eq(""))
             return text.str.strip().str.upper() if name == "Gene" else text
-        if name in _BOOLEANS or name.startswith("shared_gene_"):
+        if is_boolean_field(name):
             return pd.Series(raw, index=self.index, dtype="boolean")
         values = pd.to_numeric(pd.Series(raw, index=self.index), errors="coerce").astype("Float64")
         # Preserve strict cutoffs when averaging introduces floating-point noise.

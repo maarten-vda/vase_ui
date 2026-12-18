@@ -5,11 +5,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from openpyxl import load_workbook
 import pandas as pd
 
 import run_vase_ui
 from vase_ui import reference_data
-from vase_ui.gene_statistics import candidate_genes
+from vase_ui.gene_statistics import _write_gene_workbook, candidate_genes
 from vase_ui.predictors import candidate_predictor_means
 
 
@@ -19,7 +20,28 @@ COLUMNS = [
 ]
 
 
+EVIDENCE = ["cohort", "matched_rules", "exclusion_rules", "n_matched_rules", "selected",
+            "mean_AlphaMissense", "mean_ESM1b"]
+
+
 class CandidateGeneTests(unittest.TestCase):
+    def test_workbook_flags_are_excel_booleans_and_counts_stay_numeric(self):
+        flags = ["known_disease_gene", "known_disease_gene_moderate_or_higher", "humap_is_seed",
+                 "in_panel", "shared_gene_other", "selected"]
+        inputs = [0, 1, False, True, "FALSE", "true", "0", "1", None]
+        frame = pd.DataFrame({field: inputs for field in flags})
+        frame["n_families"] = range(len(inputs))
+        sheets = ["Sheet1", "Candidate_genes", "Candidate_genes_undiagnosed"]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "per_gene.xlsx"
+            _write_gene_workbook(path, dict.fromkeys(sheets, frame), None)
+            book = load_workbook(path)
+            for sheet in book:
+                for row, expected in enumerate([False, True] * 4 + [None], start=2):
+                    for cell in sheet[row][:-1]:
+                        self.assertIs(cell.value, expected, (sheet.title, cell.coordinate))
+                    self.assertEqual(sheet[row][-1].data_type, "n")
+
     def test_alternative_rules_strict_boundaries_and_exclusions(self):
         cases = [
             # Gene, recurrence, compound, hom, GO, AlphaMissense, ESM1b, de novo, hemi
@@ -49,9 +71,9 @@ class CandidateGeneTests(unittest.TestCase):
         ]).assign(n_de_novo_calls=20, n_unique_alleles=7, n_families=6, mean_phenotype_similarity=.4)
         scores = rows.set_index("Gene")[["AlphaMissense", "ESM1b"]]
         selected = candidate_genes(rows, scores)
-        self.assertEqual(list(selected), COLUMNS)
+        self.assertEqual(list(selected), COLUMNS + EVIDENCE)
         self.assertEqual(selected.Gene.tolist(), [row[0] for row in cases[:9]])
-        self.assertEqual(selected.iloc[-1].tolist(), ["MULTIPLE", 6, 7, 10, 6, 3, 4, 4, .98, .4])
+        self.assertEqual(selected.iloc[-1, :len(COLUMNS)].tolist(), ["MULTIPLE", 6, 7, 10, 6, 3, 4, 4, .98, .4])
         self.assertTrue(pd.isna(selected.iloc[0].mean_go_enrichment))
 
     def test_predictors_count_sites_once_per_gene_and_ignore_missing_values(self):
@@ -107,13 +129,14 @@ class CandidateGeneTests(unittest.TestCase):
                     candidates = sheets["Candidate_genes"]
                     extra = ["n_phenotyped_families", "n_phenotype_pairs", "expected_HPO_overlap",
                              "HPO_overlap_difference", "HPO_empirical_p", "HPO_FDR"] if with_hpo else []
-                    self.assertEqual(list(candidates), COLUMNS + extra)
-                    self.assertEqual(candidates.shape, (1, len(COLUMNS + extra)))
+                    self.assertEqual(list(candidates), COLUMNS + extra + EVIDENCE)
+                    self.assertEqual(candidates.shape, (1, len(COLUMNS + extra + EVIDENCE)))
                     self.assertTrue(sheets["Candidate_genes_undiagnosed"].empty)
-                    evidence = sheets["candidate_evidence"]
-                    self.assertEqual(evidence.cohort.tolist(), ["all"])
-                    self.assertEqual(evidence.mean_AlphaMissense.tolist(), [.98])
-                    self.assertEqual(evidence.matched_rules.tolist(), ["Recessive calls with predictor support"])
+                    self.assertNotIn("candidate_evidence", sheets)
+                    self.assertEqual(list(sheets["Candidate_genes_undiagnosed"]), list(candidates))
+                    self.assertEqual(candidates.cohort.tolist(), ["all"])
+                    self.assertEqual(candidates.mean_AlphaMissense.tolist(), [.98])
+                    self.assertEqual(candidates.matched_rules.tolist(), ["Recessive calls with predictor support"])
                     self.assertEqual(set(sheets["rule_summary"].cohort), {"all", "undiagnosed"})
                     self.assertEqual(candidates.iloc[0, :8].tolist(), ["ABC", 2, 6, 0, 0, 6, 0, 0])
                     self.assertTrue(pd.isna(candidates.at[0, "mean_go_enrichment"]))
@@ -125,4 +148,4 @@ class CandidateGeneTests(unittest.TestCase):
     def test_empty_candidate_sheet_still_has_all_columns(self):
         empty = candidate_genes(pd.DataFrame(columns=["Gene"]), candidate_predictor_means([]))
         self.assertTrue(empty.empty)
-        self.assertEqual(list(empty), COLUMNS)
+        self.assertEqual(list(empty), COLUMNS + EVIDENCE)

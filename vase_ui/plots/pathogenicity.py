@@ -45,13 +45,15 @@ def correlation(scores: pd.DataFrame) -> Figure | None:
 
 
 def frequency_figure(name: str, values: np.ndarray, missing: int) -> Figure | None:
-    """Place recorded zeroes on their own categorical axis, sharing the histogram's count scale."""
+    """Count missing frequencies as zero alongside recorded zeroes."""
     from matplotlib.ticker import MaxNLocator
 
+    if missing:
+        values = np.pad(values, (0, missing))
     zeros = np.count_nonzero(values == 0)
     note = (
-        f"{len(values):,} annotated variants   ·   "
-        f"{zeros:,} zero frequencies   ·   {missing:,} missing"
+        f"{len(values):,} variants   ·   "
+        f"{zeros:,} with AF = 0 (including {missing:,} missing)"
     )
     fig = histogram(values, name, "Allele frequency (log scale)", log=True, note=note)
     if fig is None:

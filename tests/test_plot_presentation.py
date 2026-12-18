@@ -35,13 +35,13 @@ class PlotPresentationTests(unittest.TestCase):
                 self.assertIn('Ti/Tv = ' + ratio, fig.texts[1].get_text())
 
     def test_zero_frequencies_have_separate_bar_including_all_zero_case(self):
-        for values, zero_count in [([0, .02], 1), ([0, 0], 2), ([.1, .005], 0)]:
+        for values, zero_count in [([0, .02], 3), ([0, 0], 4), ([.1, .005], 2)]:
             with self.subTest(values=values):
                 scores = pd.DataFrame({'gnomAD genomes': values})
                 _, _, figure = next(score_figures(scores, 4, {}))
                 positive, zero = figure.axes
                 self.assertEqual(zero.patches[0].get_height(), zero_count)
-                self.assertEqual(sum(p.get_height() for p in positive.patches), 2 - zero_count)
+                self.assertEqual(sum(p.get_height() for p in positive.patches), 4 - zero_count)
                 self.assertEqual(positive.get_ylim(), zero.get_ylim())
                 self.assertEqual(zero.get_xticklabels()[0].get_text(), 'Zero')
                 self.assertIn('2 missing', figure.texts[1].get_text())

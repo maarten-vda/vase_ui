@@ -33,7 +33,7 @@ class GenCCAnnotationTests(unittest.TestCase):
     def test_known_status_multiple_submissions_and_absent_genes(self):
         summary = pd.DataFrame({"Gene": ["TP53", "MOD", "WEAK", "NEG", "OTHER", "SUP"]},
                                index=[5, 2, 1, 4, 0, 3])
-        details = gencc.annotate_gencc(summary, gencc.load_gencc(self.tsv))
+        gencc.annotate_gencc(summary, gencc.load_gencc(self.tsv))
         self.assertEqual(summary.known_disease_gene.tolist(), [True, True, True, False, False, True])
         self.assertEqual(summary.known_disease_gene_moderate_or_higher.tolist(),
                          [True, True, False, False, False, False])
@@ -41,7 +41,6 @@ class GenCCAnnotationTests(unittest.TestCase):
         self.assertEqual(summary.loc[5, "GenCC_inheritance"], "Autosomal dominant; Autosomal recessive")
         self.assertEqual(summary.loc[5, "GenCC_classification"], "Definitive; Refuted Evidence; Strong")
         self.assertTrue(pd.isna(summary.loc[0, "GenCC_inheritance"]))
-        self.assertEqual(details.loc[details.sgc_id.eq("SGC-2"), "disease_title"].item(), "Two")
 
     def test_absent_default_and_invalid_explicit_file(self):
         missing = self.root / "absent.tsv"
@@ -79,6 +78,11 @@ class GenCCAnnotationTests(unittest.TestCase):
             self.assertTrue(sheets[name].known_disease_gene_moderate_or_higher.item())
             self.assertEqual(sheets[name].GenCC_diseases.item(), "One; Two")
             self.assertIn("Strong", sheets[name].GenCC_classification.item())
-        self.assertEqual(sheets["GenCC"].shape[0], 3)
-        self.assertEqual(sheets["candidate_evidence"].matched_rules.tolist(), ["Has GenCC evidence"] * 2)
+        self.assertNotIn("GenCC", sheets)
+        self.assertNotIn("candidate_evidence", sheets)
+        for name, cohort in [("Candidate_genes", "all"), ("Candidate_genes_undiagnosed", "undiagnosed")]:
+            self.assertEqual(sheets[name].matched_rules.tolist(), ["Has GenCC evidence"])
+            self.assertEqual(sheets[name].cohort.tolist(), [cohort])
+            self.assertEqual(sheets[name].n_matched_rules.tolist(), [1])
+            self.assertFalse(any(column.endswith(".1") for column in sheets[name]))
         self.assertEqual(sheets["rule_summary"].n_unique.tolist(), [1, 1])

@@ -107,7 +107,7 @@ class VariantPlotTests(unittest.TestCase):
         self.assertEqual([label.get_text() for label in axes.get_xticklabels()], ["SIFT", "REVEL"])
         np.testing.assert_allclose(axes.images[0].get_array(), [[1, -1], [-1, 1]])
 
-    def test_score_figures_preserve_order_and_distinguish_missing_and_zero_frequencies(self):
+    def test_score_figures_preserve_order_and_count_missing_frequencies_as_zero(self):
         scores = pd.DataFrame(
             {"VARITY-R": [0.3, np.nan], "QUAL": [20, 30], "gnomAD exomes": [0, 0.01]}
         )
@@ -129,5 +129,13 @@ class VariantPlotTests(unittest.TestCase):
         self.assertEqual(sum(bar.get_height() for bar in frequency.axes[0].patches), 1)
         self.assertEqual(
             frequency.texts[1].get_text(),
-            "2 annotated variants   ·   1 zero frequencies   ·   2 missing",
+            "4 variants   ·   3 with AF = 0 (including 2 missing)",
         )
+
+    def test_all_missing_frequency_field_counts_each_site_once(self):
+        rows = pd.DataFrame({"gnomADg_AF": [".", None, ""]}, index=[0, 0, 1])
+        completeness = {}
+        _, name, figure = next(score_figures(score_table(rows), 2, completeness))
+        self.assertEqual(name, "gnomad_genomes")
+        self.assertEqual(figure.axes[1].patches[0].get_height(), 2)
+        self.assertEqual(completeness, {"gnomAD genomes": 0})

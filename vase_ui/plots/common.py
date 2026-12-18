@@ -131,7 +131,7 @@ def histogram(
         values = values[values > 0]
         if not len(values):
             ax.set_axis_off()
-            ax.text(.5, .5, 'All recorded frequencies are zero', ha='center', transform=ax.transAxes)
+            ax.text(.5, .5, 'No positive frequencies', ha='center', transform=ax.transAxes)
             return fig
         edges = np.geomspace(10 ** min(-1, np.floor(np.log10(values.min()))), 1, 36)
         ax.set_xscale('log')

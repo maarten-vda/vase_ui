@@ -65,8 +65,8 @@ def figure_legend(name: str, fig: Figure, missing_depth: int = 0) -> str:
                   'A site can appear in multiple categories.')
     elif name.startswith('gnomad_'):
         method = ('The maximum recorded frequency per site is shown. Positive values are '
-                  'binned on a logarithmic scale. The hatched bar counts recorded zeroes. '
-                  'Missing values are excluded.')
+                  'binned on a logarithmic scale. The hatched bar counts both recorded zeroes '
+                  'and missing frequencies as AF = 0.')
     elif name == 'read_depth':
         method = f"{_METHODS[name]} Calls without usable depth were excluded (n = {missing_depth:,})."
     elif name in _METHODS:

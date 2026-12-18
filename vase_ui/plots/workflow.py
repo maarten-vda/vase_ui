@@ -286,7 +286,7 @@ def reports(a):
     fork(a, 980, 1013, color=VIOLET, join=True)
     node(a, 24, 1013, 972, 82, VIOLET, "intersections.py", "add_intersection_columns",
          "Add shared_gene_<file> and n_isec_<file> per peer alongside optional in_panel and _undiagnosed fields.",
-         "Evaluate rules per cohort. Save candidate lists, evidence, rule counts and optional GenCC and HPO data.")
+         "Evaluate rules per cohort. Save candidates with evidence, rule counts and optional GenCC and HPO annotations.")
     down(a, 510, 1095, 1118)
     node(a, 24, 1118, 972, 79, VIOLET, "cohort_statistics.py", "write_cohort_stats",
          "3    calculate_cohort_stats() uses PED relationships and merged2. Count sites and proband–site pairs by",
