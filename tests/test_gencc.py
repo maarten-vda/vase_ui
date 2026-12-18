@@ -62,7 +62,9 @@ class GenCCAnnotationTests(unittest.TestCase):
         with (
             patch.object(gencc, "DEFAULT_GENCC", self.tsv),
             patch.object(reference_data, "load_gene_map", return_value={"TP53": "U1"}),
-            patch.object(reference_data, "load_uniprot_db", return_value={}),
+            patch.object(reference_data, "load_uniprot_db", return_value={
+                "U1": {"gene_name": "Example protein", "length": 393},
+            }),
             patch.object(reference_data, "load_x_genes", return_value=set()),
             patch.object(reference_data.requests, "get", side_effect=AssertionError),
         ):
@@ -73,7 +75,8 @@ class GenCCAnnotationTests(unittest.TestCase):
             ])
         sheets = pd.read_excel(self.root / "tooltip_annotations_vase_per_gene.xlsx", sheet_name=None)
         for name in ("Sheet1", "Candidate_genes", "Candidate_genes_undiagnosed"):
-            self.assertEqual(sheets[name].Gene.tolist(), ["TP53"])
+            self.assertEqual(list(sheets[name])[:3], ["Gene", "full_name", "gene_length"])
+            self.assertEqual(sheets[name].iloc[0, :3].tolist(), ["TP53", "Example protein", 393])
             self.assertTrue(sheets[name].known_disease_gene.item())
             self.assertTrue(sheets[name].known_disease_gene_moderate_or_higher.item())
             self.assertEqual(sheets[name].GenCC_diseases.item(), "One; Two")

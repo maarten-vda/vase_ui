@@ -243,7 +243,7 @@ class ReportIndependenceTests(unittest.TestCase):
         self.assertEqual(genes["in_panel"].tolist(), [False, False])
         filtered = self.run_cli("filtered", ["first"], *args, "--panel-filter")
         genes = pd.read_excel(filtered / "first_per_gene.xlsx")
-        self.assertIn("in_panel", genes)
+        self.assertEqual(list(genes)[:4], ["Gene", "full_name", "gene_length", "in_panel"])
         self.assertTrue(genes.empty)
 
     def test_plots_only_pairs_probands_and_skips_report_inputs(self):

@@ -17,6 +17,8 @@ from .reference_data import DATA_DIR
 DEFAULT_RULES = DATA_DIR / "default_candidate_genes.rules"
 CANDIDATE_COLUMNS = {
     "Gene": "Gene",
+    "full_name": "full_name",
+    "gene_length": "gene_length",
     "n_families": "n_families",
     "n_unique_alleles": "n_alts",
     "n_de_novo_variants": "n_de_novos",

@@ -284,9 +284,9 @@ def concatenate_dfs(
         hom, het, compound, hemizygous = carriers.genotype_counts(male_probands, gene in x_genes)
         de_novo_sites, de_novo_calls = de_novo.get(gene, (0, 0))
         stats[gene] = {
-            "uniprot": uniprot,
             "full_name": gene_name,
             "gene_length": gene_length,
+            "uniprot": uniprot,
             "total_n_variants": len(rows),
             "n_unique_variants": len(carriers.sites),
             "n_families": len(carriers.families),
@@ -315,7 +315,9 @@ def concatenate_dfs(
 
 
 def _statistics_frame(stats: GeneStatistics) -> pd.DataFrame:
-    """Keep the Gene header even when no variants survive panel filtering."""
+    """Keep the leading gene columns even when no variants survive panel filtering."""
+    if not stats:
+        return pd.DataFrame(columns=["Gene", "full_name", "gene_length"])
     frame = pd.DataFrame.from_dict(stats, orient="index")
     frame.index.name = "Gene"
     return frame.reset_index().sort_values(by="Gene")
@@ -432,7 +434,7 @@ def generate_per_gene_df(
         _add_undiagnosed_counts(stats, subset_stats)
     per_gene = _statistics_frame(stats)
     if gene_panel is not None:
-        per_gene.insert(1, "in_panel", per_gene["Gene"].isin(gene_panel))
+        per_gene.insert(3, "in_panel", per_gene["Gene"].isin(gene_panel))
     if selected:
         # Place each subset count immediately after its all-family counterpart.
         columns = []

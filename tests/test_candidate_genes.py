@@ -15,7 +15,7 @@ from vase_ui.predictors import candidate_predictor_means
 
 
 COLUMNS = [
-    "Gene", "n_families", "n_alts", "n_de_novos", "n_comp_hets", "n_homs",
+    "Gene", "full_name", "gene_length", "n_families", "n_alts", "n_de_novos", "n_comp_hets", "n_homs",
     "n_recurrent", "n_hemizygotes", "mean_go_enrichment", "mean_HPO_overlap",
 ]
 
@@ -68,12 +68,18 @@ class CandidateGeneTests(unittest.TestCase):
         rows = pd.DataFrame(cases, columns=[
             "Gene", "n_recurrent", "n_comp_het_probands", "n_hom_probands",
             "mean_go_enrichment", "AlphaMissense", "ESM1b", "n_de_novo_variants", "n_chrX_hemizygotes",
-        ]).assign(n_de_novo_calls=20, n_unique_alleles=7, n_families=6, mean_phenotype_similarity=.4)
+        ]).assign(
+            full_name="Example", gene_length=200, n_de_novo_calls=20,
+            n_unique_alleles=7, n_families=6, mean_phenotype_similarity=.4,
+        )
         scores = rows.set_index("Gene")[["AlphaMissense", "ESM1b"]]
         selected = candidate_genes(rows, scores)
         self.assertEqual(list(selected), COLUMNS + EVIDENCE)
         self.assertEqual(selected.Gene.tolist(), [row[0] for row in cases[:9]])
-        self.assertEqual(selected.iloc[-1, :len(COLUMNS)].tolist(), ["MULTIPLE", 6, 7, 10, 6, 3, 4, 4, .98, .4])
+        self.assertEqual(
+            selected[COLUMNS].iloc[-1].tolist(),
+            ["MULTIPLE", "Example", 200, 6, 7, 10, 6, 3, 4, 4, .98, .4],
+        )
         self.assertTrue(pd.isna(selected.iloc[0].mean_go_enrichment))
 
     def test_predictors_count_sites_once_per_gene_and_ignore_missing_values(self):
@@ -138,7 +144,9 @@ class CandidateGeneTests(unittest.TestCase):
                     self.assertEqual(candidates.mean_AlphaMissense.tolist(), [.98])
                     self.assertEqual(candidates.matched_rules.tolist(), ["Recessive calls with predictor support"])
                     self.assertEqual(set(sheets["rule_summary"].cohort), {"all", "undiagnosed"})
-                    self.assertEqual(candidates.iloc[0, :8].tolist(), ["ABC", 2, 6, 0, 0, 6, 0, 0])
+                    self.assertEqual(candidates.at[0, "Gene"], "ABC")
+                    self.assertEqual(candidates.loc[0, "n_families":"n_hemizygotes"].tolist(),
+                                     [2, 6, 0, 0, 6, 0, 0])
                     self.assertTrue(pd.isna(candidates.at[0, "mean_go_enrichment"]))
                     if with_hpo:
                         self.assertEqual(candidates.at[0, "mean_HPO_overlap"], 1)

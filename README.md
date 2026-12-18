@@ -11,8 +11,12 @@ VASE UI is used to convert Excel variant reports produced by [VASE](https://gith
 
 ### Reading the per-gene workbook
 
+The summary and both candidate sheets start with `Gene`, `full_name` and `gene_length`, in that order.
+
 | Column | Meaning |
 | --- | --- |
+| `full_name` | Full protein name from the UniProt record linked to the gene. |
+| `gene_length` | UniProt protein sequence length in amino acids. A zero indicates a missing UniProt record. |
 | `in_panel` | When you supply `--panel PATH`, TRUE means the gene symbol appears in the file. |
 | `total_n_variants` | Family worksheet observations after transcript grouping. A site reported in three families contributes three. |
 | `n_unique_variants` | Distinct reported sites for the gene, regardless of the number of families. |
