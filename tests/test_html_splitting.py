@@ -85,15 +85,22 @@ class GenerateHtmlChunksTests(unittest.TestCase):
                 for index in range(3)
             ]
 
+            # Include the shared animation and navigation assets in the
+            # budget. Each page must still be small enough to force a split.
+            limit = 110_000
             family_paths = generate_html_report(
-                families, family_output, gene_output, max_bytes=100_000
+                families, family_output, gene_output, max_bytes=limit
             )
             gene_paths = generate_per_gene_html(
-                genes, gene_output, family_output, max_bytes=100_000
+                genes, gene_output, family_output, max_bytes=limit
             )
 
             self.assertGreater(len(family_paths), 1)
             self.assertGreater(len(gene_paths), 1)
+            for entry, first in [(family_output, family_paths[0]), (gene_output, gene_paths[0])]:
+                redirect = entry.read_text(encoding="utf-8")
+                self.assertIn(first.name, redirect)
+                self.assertIn("location.search + location.hash", redirect)
             expected_families = {section_id for section_id, _ in families}
             expected_genes = {section_id for section_id, _ in genes}
 
@@ -103,7 +110,14 @@ class GenerateHtmlChunksTests(unittest.TestCase):
             ):
                 for path in paths:
                     html = path.read_text(encoding="utf-8")
-                    self.assertLessEqual(path.stat().st_size, 100_000)
+                    self.assertLessEqual(path.stat().st_size, limit)
+                    self.assertLess(html.index('<dialog id="vase-loading"'), html.index("<div id="))
+                    self.assertIn("prefers-reduced-motion", html)
+                    self.assertIn("reportLoader.navigate(targetUrl", html)
+                    self.assertIn("await prepareTables(section)", html)
+                    self.assertIn("await reportLoader.finish()", html)
+                    self.assertNotIn("{{LOADING_SCREEN}}", html)
+                    self.assertNotIn("{{REPORT_NAVIGATION}}", html)
                     raw_map = re.search(
                         rf"const {map_name} = new Map\((.*?)\);", html, re.DOTALL
                     ).group(1)

@@ -93,6 +93,16 @@ class CohortStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["Number of doublets"], 2)
         self.assertEqual(stats["Number of unique de novo variants"], 0)
 
+    def test_compound_heterozygosity_requires_different_positions_even_for_split_alts(self):
+        variants = self.variants(
+            ("A", 10, {"P1": "0/1", "P2": "0/1"}),
+            ("A", 10, {"P1": "0/1", "P2": "0/1"}),
+            ("A", 11, {"P1": "0/1", "P2": "1/1"}),
+        )
+        variants["alts"] = ["C", "G", "C"]
+        counts = dict(calculate_cohort_stats(self.ped, self.samples, variants))
+        self.assertEqual(counts["Number of compound heterozygous probands"], 1)
+
     def test_lazy_x_gene_lookup_and_explicit_empty_override_in_tsv_writer(self):
         variants = self.variants(
             ("XGENE", 1, {"P1": "2|2", "P2": "2|2"}),

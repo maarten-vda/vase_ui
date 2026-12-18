@@ -80,7 +80,8 @@ class IntersectionTests(unittest.TestCase):
             "a.xlsx": {"A": {first}, "B": {second}},
         }
         counts = get_intersection_counts(current, peers)
-        self.assertEqual(counts["z.xlsx"], {"A": 2, "B": 0})
+        self.assertNotIn("B", counts["z.xlsx"])
+        self.assertEqual(counts["z.xlsx"]["B"], 0)
         self.assertEqual(counts["a.xlsx"], {"A": 1, "B": 1})
 
         stats = pd.DataFrame({"Gene": ["B", "A", "C"], "total_n_variants": [1, 2, 0]})
@@ -89,6 +90,17 @@ class IntersectionTests(unittest.TestCase):
         pd.testing.assert_frame_equal(result, pd.DataFrame({
             "Gene": ["B", "A", "C"],
             "total_n_variants": [1, 2, 0],
+            "shared_gene_z.xlsx": [False, True, False],
+            "shared_gene_a.xlsx": [True, True, False],
             "n_isec_z.xlsx": [0, 2, 0],
             "n_isec_a.xlsx": [1, 1, 0],
         }))
+
+    def test_genes_with_no_shared_sites_still_match_by_symbol(self):
+        counts = get_intersection_counts(
+            {"A": {("1", "1", "A", "G")}, "B": {("1", "1", "A", "G")}},
+            {"other.xlsx": {"A": {("1", "1", "A", "C")}}},
+        )
+        stats = add_intersection_columns(pd.DataFrame({"Gene": ["A", "B"]}), counts)
+        self.assertEqual(stats["n_isec_other.xlsx"].tolist(), [0, 0])
+        self.assertEqual(stats["shared_gene_other.xlsx"].tolist(), [True, False])

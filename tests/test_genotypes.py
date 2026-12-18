@@ -82,14 +82,17 @@ class GenotypeTests(unittest.TestCase):
         self.assertEqual((last.gt, last.depth), ("0/2", 21))
         self.assertEqual(parse_genotype("1/1:15", layout, last_field=True), first)
 
-    def test_workbook_and_cohort_classification_remain_distinct(self):
+    def test_workbook_and_cohort_classify_alternate_genotypes(self):
         for gt, excel, cohort, male_x in [
             ("0/1", "Heterozygous", "Heterozygous", False),
             ("1/1", "Homozygous alternate", "Homozygous alternate", True),
-            ("1|1", None, "Homozygous alternate", True),
-            ("2", None, "Haploid alternate", True),
-            ("1/2", None, "Heterozygous", False),
-            ("0/2", None, "Heterozygous", False),
+            ("1|1", "Homozygous alternate", "Homozygous alternate", True),
+            ("2/2", "Homozygous alternate", "Homozygous alternate", True),
+            ("2", "Haploid alternate", "Haploid alternate", True),
+            ("1/2", "Heterozygous", "Heterozygous", False),
+            ("0/2", "Heterozygous", "Heterozygous", False),
+            ("2|0", "Heterozygous", "Heterozygous", False),
+            ("1/.", None, None, False),
             ("0/0", None, None, False),
             ("./.", None, None, False),
         ]:

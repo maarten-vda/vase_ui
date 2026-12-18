@@ -5,8 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#08121c">
   <title>Variant Viewer — Loading</title>
+</head>
+<body>
+  <!-- This body is also embedded inline in each self-contained report. -->
   <style>
-    :root {
+    body:has(#vase-loading[open]) { overflow: hidden; }
+    #vase-loading {
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      border: none;
+      padding: 0;
+      margin: 0;
+      line-height: normal;
+      transition: opacity .18s ease;
       color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background: #08121c;
@@ -19,13 +33,10 @@
       --blue: #79baff;
     }
 
-    * { box-sizing: border-box; }
-
-    body {
-      min-width: 320px;
-      min-height: 100vh;
-      min-height: 100svh;
-      margin: 0;
+    #vase-loading * { box-sizing: border-box; }
+    #vase-loading::backdrop { background: transparent; }
+    #vase-loading.leaving { opacity: 0; }
+    #vase-loading[open] {
       display: grid;
       place-items: center;
       overflow: hidden;
@@ -35,7 +46,7 @@
         #08121c;
     }
 
-    body::before {
+    #vase-loading::before {
       position: fixed;
       inset: 0;
       content: "";
@@ -47,14 +58,14 @@
       mask-image: radial-gradient(ellipse at center, black, transparent 78%);
     }
 
-    .loader {
+    #vase-loading .loader {
       width: min(100% - 40px, 620px);
       position: relative;
       text-align: center;
-      animation: enter .8s cubic-bezier(.2, .75, .25, 1) both;
+      animation: enter .35s cubic-bezier(.2, .75, .25, 1) both;
     }
 
-    .brand {
+    #vase-loading .brand {
       display: inline-block;
       margin-bottom: 27px;
       color: #c5d4dc;
@@ -64,7 +75,7 @@
       text-transform: uppercase;
     }
 
-    .visual {
+    #vase-loading .visual {
       height: 272px;
       position: relative;
       display: grid;
@@ -73,7 +84,7 @@
       perspective: 850px;
     }
 
-    .visual::before {
+    #vase-loading .visual::before {
       width: 240px;
       height: 150px;
       position: absolute;
@@ -85,13 +96,13 @@
       animation: breathe 7s ease-in-out infinite;
     }
 
-    .helix {
+    #vase-loading .helix {
       width: min(100%, 465px);
       height: auto;
       overflow: visible;
     }
 
-    .strand {
+    #vase-loading .strand {
       fill: none;
       stroke-linecap: round;
       stroke-linejoin: round;
@@ -99,10 +110,10 @@
       filter: url(#strand-glow);
     }
 
-    .strand-a { stroke: url(#strand-a-gradient); }
-    .strand-b { stroke: url(#strand-b-gradient); }
+    #vase-loading .strand-a { stroke: url(#strand-a-gradient); }
+    #vase-loading .strand-b { stroke: url(#strand-b-gradient); }
 
-    .rung-bar {
+    #vase-loading .rung-bar {
       stroke: #9bbdc5;
       stroke-linecap: round;
       stroke-width: 1.5;
@@ -111,7 +122,7 @@
       transition: stroke .45s ease, stroke-width .45s ease, opacity .45s ease, filter .45s ease;
     }
 
-    .focus-rung.active .rung-bar {
+    #vase-loading .focus-rung.active .rung-bar {
       stroke: #b1ffed;
       stroke-width: 4;
       opacity: 1;
@@ -119,7 +130,7 @@
       transition-duration: .6s;
     }
 
-    .rung-glow {
+    #vase-loading .rung-glow {
       fill: none;
       stroke: var(--mint);
       stroke-linecap: round;
@@ -129,12 +140,12 @@
       transition: opacity .45s ease;
     }
 
-    .focus-rung.active .rung-glow {
+    #vase-loading .focus-rung.active .rung-glow {
       opacity: .7;
       transition-duration: .6s;
     }
 
-    .focus-contact {
+    #vase-loading .focus-contact {
       fill: none;
       stroke: url(#contact-glow-gradient);
       stroke-width: 4.5;
@@ -143,23 +154,23 @@
       filter: drop-shadow(0 0 5px rgba(115, 229, 206, .95));
     }
 
-    .copy { margin-top: 0; }
+    #vase-loading .copy { margin-top: 0; }
 
-    h1 {
+    #vase-loading h1 {
       margin: 0;
       font-size: clamp(22px, 6vw, 27px);
       font-weight: 570;
       letter-spacing: -.045em;
     }
 
-    .subtitle {
+    #vase-loading .subtitle {
       margin: 10px 0 23px;
       color: var(--muted);
       font-size: 13px;
       letter-spacing: .005em;
     }
 
-    .status {
+    #vase-loading .status {
       min-height: 35px;
       display: inline-flex;
       align-items: center;
@@ -175,7 +186,7 @@
       text-transform: uppercase;
     }
 
-    .status-dot {
+    #vase-loading .status-dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
@@ -184,7 +195,7 @@
       animation: status-pulse 1.8s ease-in-out infinite;
     }
 
-    .progress {
+    #vase-loading .progress {
       width: 146px;
       height: 2px;
       position: relative;
@@ -194,7 +205,7 @@
       background: rgba(145, 171, 183, .13);
     }
 
-    .progress::after {
+    #vase-loading .progress::after {
       width: 44%;
       height: 100%;
       position: absolute;
@@ -206,14 +217,14 @@
       animation: progress 2.2s ease-in-out infinite;
     }
 
-    .footnote {
+    #vase-loading .footnote {
       margin: 30px 0 0;
       color: #60737e;
       font-size: 11px;
       letter-spacing: .015em;
     }
 
-    .copyright {
+    #vase-loading .copyright {
       margin: 10px 0 0;
       color: #50636e;
       font-size: 10px;
@@ -240,17 +251,24 @@
     }
 
     @media (max-height: 620px) {
-      .brand { margin-bottom: 8px; }
-      .visual { height: 200px; }
-      .helix { width: min(100%, 355px); }
-      .footnote { margin-top: 18px; }
-      .copyright { margin-top: 8px; }
+      #vase-loading .brand { margin-bottom: 8px; }
+      #vase-loading .visual { height: 200px; }
+      #vase-loading .helix { width: min(100%, 355px); }
+      #vase-loading .footnote { margin-top: 18px; }
+      #vase-loading .copyright { margin-top: 8px; }
     }
 
+    @media (prefers-reduced-motion: reduce) {
+      #vase-loading, #vase-loading *, #vase-loading ::before, #vase-loading ::after {
+        animation: none;
+        transition: none;
+      }
+    }
+
+    @media print { #vase-loading[open] { display: none; } }
   </style>
-</head>
-<body>
-  <main class="loader" role="status" aria-busy="true" aria-label="Preparing VASE UI variants">
+  <dialog id="vase-loading" aria-labelledby="vase-loading-label">
+  <div class="loader">
     <div class="brand">VASE UI</div>
 
     <div class="visual" aria-hidden="true">
@@ -281,16 +299,21 @@
       </svg>
     </div>
 
-    <section class="copy" aria-hidden="true">
+    <section class="copy">
       <h1>Preparing your view</h1>
-      <p class="subtitle">Your variant workspace is coming together.</p>
-      <div class="status"><span class="status-dot"></span>Loading variants</div>
+      <p class="subtitle">Preparing variant tables and annotations</p>
+      <div class="status"><span class="status-dot"></span><span id="vase-loading-label" role="status">Loading variants</span></div>
       <div class="progress"></div>
-      <p class="footnote">Securely preparing the data for display</p>
+      <p class="footnote">VASE UI · Variant reports</p>
       <p class="copyright">Copyright 2026 Maarten C. van den Ancker</p>
     </section>
-  </main>
+  </div>
+  </dialog>
   <script>
+  const reportLoader = (() => {
+    const dialog = document.getElementById("vase-loading");
+    const status = document.getElementById("vase-loading-label");
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const rungLayer = document.querySelector("#rungs");
     const strandsLayer = document.querySelector("#strands");
     const strands = [
@@ -471,10 +494,13 @@
     }
 
     const cycle = 8000;
-    const startedAt = performance.now();
+    let startedAt;
+    let frame;
+    let fallbackTimer;
 
     function animate(now) {
-      const elapsed = (now - startedAt) % cycle;
+      // Enter with the helix already visible, even on fast local loads.
+      const elapsed = (now - startedAt + 2000) % cycle;
       let span;
       if (elapsed < 1800) {
         span = smoothstep(elapsed / 1800);
@@ -488,10 +514,51 @@
 
       const glowOnset = smoothstep(Math.max(0, Math.min(1, (elapsed - 2800) / 600)));
       render(span, elapsed / cycle * Math.PI * 2, elapsed >= 2800 && elapsed < 7400, glowOnset);
-      requestAnimationFrame(animate);
+      frame = requestAnimationFrame(animate);
     }
 
-    requestAnimationFrame(animate);
+    function show(message) {
+      status.textContent = message;
+      if (dialog.open) return;
+      startedAt = performance.now();
+      dialog.showModal();
+      if (reduced.matches) render(1, .8, true, 1);
+      else animate(startedAt);
+    }
+
+    function hide() {
+      clearTimeout(fallbackTimer);
+      cancelAnimationFrame(frame);
+      dialog.close();
+      dialog.classList.remove("leaving");
+    }
+
+    async function finish() {
+      if (!dialog.open) return;
+      if (!reduced.matches) {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        await wait(Math.max(0, 1450 - (performance.now() - startedAt)));
+        dialog.classList.add("leaving");
+        await wait(180);
+      }
+      hide();
+    }
+
+    async function navigate(targetUrl, message) {
+      show(message);
+      // Paint the outgoing screen before handing off to the destination.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // If the browser blocks or cancels navigation, keep this page usable.
+      fallbackTimer = setTimeout(hide, 5000);
+      window.location.href = targetUrl.href;
+    }
+
+    dialog.addEventListener("cancel", event => event.preventDefault());
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", event => { if (event.persisted) hide(); });
+    show("Loading variants");
+    return {show, hide, finish, navigate};
+  })();
   </script>
 </body>
 </html>

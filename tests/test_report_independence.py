@@ -84,9 +84,11 @@ class ReportIndependenceTests(unittest.TestCase):
                     for page in (family_html, gene_html):
                         links = re.findall(r"gnomad\.broadinstitute\.org/variant/([^?]+)\?", page)
                         self.assertCountEqual(links, sites)
+                        self.assertNotIn("shared_gene_", page)
 
                     stats = pd.read_csv(output / f"{name}_stats.tsv", sep="\t", index_col="Statistic")
                     counts = stats["Count"]
+                    self.assertFalse(stats.index.str.contains("shared_gene_").any())
                     self.assertEqual(counts["Number of doublets"], doublets)
                     self.assertEqual(counts["Number of singletons"], 1 - doublets)
                     self.assertEqual(counts["Number of unique homozygous variants"], hom)
@@ -98,6 +100,9 @@ class ReportIndependenceTests(unittest.TestCase):
                     self.assertEqual(genes["n_hom_probands"].to_dict(), {"BOTH": hom - 1, "XGENE": 1})
                     self.assertEqual(genes.filter(like="n_isec_").to_dict(), {
                         f"n_isec_{peer}.xlsx": {"BOTH": 1, "XGENE": 0},
+                    })
+                    self.assertEqual(genes[f"shared_gene_{peer}.xlsx"].to_dict(), {
+                        "BOTH": True, "XGENE": True,
                     })
 
     def test_workbooks_share_options_but_own_their_sheets_and_proband_sets(self):
@@ -133,6 +138,24 @@ class ReportIndependenceTests(unittest.TestCase):
                 self.assertEqual(genes["in_panel"].to_dict(), expected)
                 html = (output / "first_per_gene.html").read_text(encoding="utf-8")
                 self.assertEqual("XGENE" in html, "XGENE" in expected)
+
+    def test_gene_hit_file_is_shared_across_workbooks_and_reloaded_on_the_next_run(self):
+        rules = self.root / "my genes.rules"
+        rules.write_text("n_hemizygotes > 0\n")
+        with patch.object(report, "load_gene_hit_rules", wraps=report.load_gene_hit_rules) as load:
+            output = self.run_cli("custom", ["first", "second"], "--gene-hit-rules", str(rules))
+            load.assert_called_once()
+        for name, expected in [("first", ["XGENE"]), ("second", [])]:
+            sheets = pd.read_excel(output / f"{name}_per_gene.xlsx", sheet_name=None)
+            self.assertEqual(sheets["Candidate_genes"].Gene.tolist(), expected)
+            self.assertEqual(sheets["Sheet1"].Gene.tolist(), ["BOTH", "XGENE"])
+
+        rules.write_text("Gene == 'BOTH'\n")
+        changed = self.run_cli("changed", ["first"], "--gene-hit-rules", str(rules))
+        defaults = self.run_cli("default", ["first"])
+        for directory, expected in [(changed, ["BOTH"]), (defaults, [])]:
+            hits = pd.read_excel(directory / "first_per_gene.xlsx", sheet_name="Candidate_genes")
+            self.assertEqual(hits.Gene.tolist(), expected)
 
     def test_gene_counts_use_pedigree_and_clinvar_across_transcripts(self):
         workbook = self.root / "first.xlsx"

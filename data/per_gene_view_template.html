@@ -1273,6 +1273,7 @@
 
 </head>
 <body>
+    {{LOADING_SCREEN}}
     <a href="{{PER_FAMILY_FPATH}}" class="stationary-button">
         View per-family report
     </a>
@@ -1417,19 +1418,11 @@
             headerTooltipHideTimer = window.setTimeout(closeActiveHeaderTooltip, 180);
         }
 
-        function setupHeaderTooltips() {
-            document.querySelectorAll('.header-tooltip').forEach(button => {
-                button.addEventListener('mouseenter', () => showHeaderTooltip(button));
-                button.addEventListener('focus', () => showHeaderTooltip(button));
-                button.addEventListener('mouseleave', scheduleCloseHeaderTooltip);
-                button.addEventListener('blur', scheduleCloseHeaderTooltip);
-            });
-            window.addEventListener('scroll', closeActiveHeaderTooltip, true);
-            window.addEventListener('resize', closeActiveHeaderTooltip);
-            document.addEventListener('keydown', event => {
-                if (event.key === 'Escape') closeActiveHeaderTooltip();
-            });
-        }
+        window.addEventListener('scroll', closeActiveHeaderTooltip, true);
+        window.addEventListener('resize', closeActiveHeaderTooltip);
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') closeActiveHeaderTooltip();
+        });
 
         let openFilterDropdown = null;
 
@@ -1882,76 +1875,14 @@
             });
         }
 
-        // Clear all active filters when gene changes
         function clearAllFiltersForGene() {
-            // Get the current gene selection
-            const currentGene = document.getElementById('geneSelect').value;
-            if (!currentGene) return;
-            
-            // Define all possible table suffixes for the current gene
-            const tableSuffixes = [
-                'core_section',
-                'inheritance_section', 
-                'vep_section',
-                'other_predictors_section',
-                'gene_section',
-                'freq_section',
-                'clinical_section',
-                'remaining_section'
-            ];
-            
-            // Clear filters for all tables belonging to this gene
-            tableSuffixes.forEach(suffix => {
-                const tableId = `${currentGene}-${suffix}`;
-                const table = document.getElementById(tableId);
-                
-                if (table) {
-                    // Clear filters from activeFilters object
-                    if (activeFilters[tableId]) {
-                        delete activeFilters[tableId];
-                    }
-                    
-                    // Reset filter button styling
-                    const filterBtns = table.querySelectorAll('.filter-btn');
-                    filterBtns.forEach(btn => {
-                        btn.classList.remove('active');
-                    });
-                    
-                    // Remove filtered-out class from all rows
-                    const rows = table.querySelectorAll('tr.filtered-out');
-                    rows.forEach(row => {
-                        row.classList.remove('filtered-out');
-                    });
-                }
+            const section = document.getElementById(geneSelect.value);
+            section.querySelectorAll('table').forEach(table => {
+                delete activeFilters[table.id];
+                table.querySelectorAll('.filter-btn.active').forEach(btn => btn.classList.remove('active'));
+                table.querySelectorAll('tr.filtered-out').forEach(row => row.classList.remove('filtered-out'));
             });
-        }
-
-        function scrollToVisibleSection(sectionId) {
-            // Assuming visible tables have a class like 'visible' or 'active'
-            const visibleElement = document.querySelector(`#${sectionId}.visible, #${sectionId}.active`);
-            
-            if (visibleElement) {
-                visibleElement.scrollIntoView({ behavior: 'smooth' });
-            }
-        }
-
-        // Update the navigation links to use current gene
-        function updateNavigationLinks() {
-            const currentGene = geneSelect.value;
-            const navLinks = document.querySelectorAll('.nav-links a');
-            
-            navLinks.forEach(link => {
-                const originalHref = link.getAttribute('href');
-                // Extract the section name (remove the # and any existing gene prefix)
-                let sectionName = originalHref.replace('#', '');
-                // If it already has a gene prefix, remove it
-                if (sectionName.includes('-')) {
-                    sectionName = sectionName.replace(/^.*?-/, '');
-                }
-                // Create new href with current gene prefix
-                const newHref = `#${currentGene}-${sectionName}`;
-                link.setAttribute('href', newHref);
-            });
+            closeFilterDropdown();
         }
 
         document.addEventListener('click', function(e) {
@@ -1967,350 +1898,14 @@
             if (event.key === 'Escape') closeFilterDropdown();
         });
 
-        function hideEmptyColumns() {
-            // Get all tables in the document
-            const tables = document.querySelectorAll('table');
-            
-            tables.forEach(table => {
-                const thead = table.querySelector('thead');
-                const tbody = table.querySelector('tbody');
-                
-                if (!thead || !tbody) return;
-                
-                const headerRow = thead.querySelector('tr');
-                const headers = headerRow.querySelectorAll('th');
-                const dataRows = tbody.querySelectorAll('tr');
-                
-                // Track which columns should be hidden
-                const columnsToHide = [];
-                
-                // Check each column
-                headers.forEach((header, columnIndex) => {
-                    let hasNonEmptyValue = false;
-                    
-                    // Check all cells in this column
-                    dataRows.forEach(row => {
-                        const cell = row.cells[columnIndex];
-                        if (cell) {
-                            const cellValue = cell.textContent.trim();
-                            // Check if cell has any non-empty content
-                            if (cellValue !== '' && cellValue !== '-' && cellValue !== 'N/A') {
-                                hasNonEmptyValue = true;
-                            }
-                        }
-                    });
-                    
-                    // If no non-empty values found, mark column for hiding
-                    if (!hasNonEmptyValue) {
-                        columnsToHide.push(columnIndex);
-                    }
-                });
-                
-                // Hide the empty columns
-                columnsToHide.forEach(columnIndex => {
-                    // Hide header
-                    const header = headers[columnIndex];
-                    if (header) {
-                        header.style.display = 'none';
-                    }
-                    
-                    // Hide all cells in this column
-                    dataRows.forEach(row => {
-                        const cell = row.cells[columnIndex];
-                        if (cell) {
-                            cell.style.display = 'none';
-                        }
-                    });
-                });
-            });
-        }
-
-        // ----------- DYNAMIC CELL COLORING -----------
-        document.addEventListener('DOMContentLoaded', function() {
-            hideEmptyColumns();
-            const tables = document.querySelectorAll('table');
-            tables.forEach(table => {
-                // Get header row from thead
-                const headerRow = table.querySelector('thead tr');
-                if (!headerRow) return;
-                
-                // Get column indices for specific columns
-                const headers = headerRow.querySelectorAll('th');
-                const columnIndices = {};
-                
-                headers.forEach((header, index) => {
-                    // Extract just the column name, removing the filter button content
-                    const headerText = header.textContent.replace(/▼.*$/, '').trim().toLowerCase();
-                    columnIndices[headerText] = index;
-                });
-                
-                // Process data rows from tbody
-                const dataRows = table.querySelectorAll('tbody tr');
-                dataRows.forEach(row => {
-                    const cells = row.querySelectorAll('td');
-                    
-                    cells.forEach((cell, cellIndex) => {
-                        const text = cell.textContent.trim().toLowerCase();
-                        
-                        // VEP score column styling
-                        if (cellIndex === columnIndices['alphamissense_score']) {
-                            const score = parseFloat(text);
-                            if (!isNaN(score)) {
-                                if (score > 0.972) {
-                                    cell.style.backgroundColor = '#ffcccc';
-                                    cell.style.color = '#cc0000';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score > 0.906) {
-                                    cell.style.backgroundColor = '#fcbf9d';
-                                    cell.style.color = '#994d00';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score > 0.792) {
-                                    cell.style.backgroundColor = '#fff2b3';
-                                    cell.style.color = '#666600';
-                                    cell.style.fontWeight = 'bold';
-                                }
-                            }
-                        }
-                        if (cellIndex === columnIndices['varity_r_score']) {
-                            const score = parseFloat(text);
-                            if (!isNaN(score)) {
-                                if (score > 0.915) {
-                                    cell.style.backgroundColor = '#ffcccc';
-                                    cell.style.color = '#cc0000';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score > 0.842) {
-                                    cell.style.backgroundColor = '#fcbf9d';
-                                    cell.style.color = '#994d00';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score > 0.675) {
-                                    cell.style.backgroundColor = '#fff2b3';
-                                    cell.style.color = '#666600';
-                                    cell.style.fontWeight = 'bold';
-                                }
-                            }
-                        }
-                        if (cellIndex === columnIndices['esm1b_score']) {
-                            const score = parseFloat(text);
-                            if (!isNaN(score)) {
-                                if (score < -14.0) {
-                                    cell.style.backgroundColor = '#ffcccc';
-                                    cell.style.color = '#cc0000';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score < -12.2) {
-                                    cell.style.backgroundColor = '#fcbf9d';
-                                    cell.style.color = '#994d00';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score < -10.7) {
-                                    cell.style.backgroundColor = '#fff2b3';
-                                    cell.style.color = '#666600';
-                                    cell.style.fontWeight = 'bold';
-                                }
-                            }
-                        }
-                        if (cellIndex === columnIndices['cadd_phred_score']) {
-                            const score = parseFloat(text);
-                            if (!isNaN(score)) {
-                                if (score > 30) {
-                                    cell.style.backgroundColor = '#fcbf9d';
-                                    cell.style.color = '#994d00';
-                                    cell.style.fontWeight = 'bold';
-                                } else if (score > 26) {
-                                    cell.style.backgroundColor = '#fff2b3';
-                                    cell.style.color = '#666600';
-                                    cell.style.fontWeight = 'bold';
-                                }
-                            }
-                        }
-                        
-                        // Impact column styling
-                        if (cellIndex === columnIndices['impact']) {
-                            if (text === 'high') {
-                                cell.classList.add('impact-high');
-                            } else if (text === 'moderate') {
-                                cell.classList.add('impact-moderate');
-                            } else if (text === 'low') {
-                                cell.classList.add('impact-low');
-                            } else if (text === 'modifier') {
-                                cell.classList.add('impact-modifier');
-                            }
-                        }
-                        
-                        // Filter column styling
-                        if (cellIndex === columnIndices['filter']) {
-                            if (text === 'pass') {
-                                cell.classList.add('filter-pass');
-                            } else if (text.startsWith('gatk') || text.includes('filter')) {
-                                cell.classList.add('filter-fail');
-                            }
-                        }
-                    });
-                });
-            });
-        });
-
-        // ----------- UNDIAGNOSED VARIANT STAR INDICATOR -----------
-        document.addEventListener('DOMContentLoaded', function() {
-            const tables = document.querySelectorAll('table');
-            
-            tables.forEach(table => {
-                // Get header row from thead
-                const headerRow = table.querySelector('thead tr');
-                if (!headerRow) return;
-                
-                // Find the undiagnosed_variant column
-                const headers = headerRow.querySelectorAll('th');
-                let undiagnosedColumnIndex = -1;
-                
-                headers.forEach((header, index) => {
-                    const headerText = header.textContent.replace(/▼.*$/, '').trim().toLowerCase();
-                    if (headerText === 'undiagnosed_variant') {
-                        undiagnosedColumnIndex = index;
-                    }
-                });
-                
-                // If undiagnosed_variant column exists, process it
-                if (undiagnosedColumnIndex !== -1) {
-                    // Hide the header column
-                    headers[undiagnosedColumnIndex].style.display = 'none';
-                    
-                    // Process data rows from tbody
-                    const dataRows = table.querySelectorAll('tbody tr');
-                    dataRows.forEach(row => {
-                        const cells = row.querySelectorAll('td');
-                        const undiagnosedCell = cells[undiagnosedColumnIndex];
-                        
-                        if (undiagnosedCell) {
-                            const value = undiagnosedCell.textContent.trim().toLowerCase();
-                            
-                            // Hide the data cell
-                            undiagnosedCell.style.display = 'none';
-                            
-                            // Add star indicator if value is true
-                            if (value === 'true' || value === '1' || value === 'yes') {
-                                // Create star element if it doesn't exist
-                                let starIndicator = row.querySelector('.undiagnosed-star');
-                                if (!starIndicator) {
-                                    starIndicator = document.createElement('span');
-                                    starIndicator.className = 'undiagnosed-star';
-                                    starIndicator.innerHTML = '★';
-                                    starIndicator.style.cssText = `
-                                        color: #ff6b35;
-                                        font-size: 16px;
-                                        font-weight: bold;
-                                        margin-right: 8px;
-                                        position: absolute;
-                                        left: -25px;
-                                        top: 50%;
-                                        transform: translateY(-50%);
-                                    `;
-                                    starIndicator.title = 'This variant is found in the undiagnosed cohort';
-                                    // Add click event for mobile/touch devices
-                                    starIndicator.addEventListener('click', function(e) {
-                                        e.stopPropagation();
-                                        alert('This variant is found in the undiagnosed cohort');
-                                    });
-                                    // Make the row position relative for absolute positioning
-                                    row.style.position = 'relative';
-                                    row.appendChild(starIndicator);
-                                }
-                            }
-                        }
-                    });
-                }
-            });
-        });
-
-        // ----------- GENE SELECTOR FUNCTIONALITY -----------
         const DEFAULT_GENE = {{DEFAULT_GENE}};
         const GENE_LIST = {{GENE_LIST}};
         const GENE_FILE_MAP = new Map({{GENE_FILE_MAP}});
         const CURRENT_REPORT_FILE = {{CURRENT_REPORT_FILE}};
-        const requestedGene = new URLSearchParams(window.location.search).get('gene');
-        const INITIAL_GENE = requestedGene && GENE_FILE_MAP.get(requestedGene) === CURRENT_REPORT_FILE
-            ? requestedGene
-            : DEFAULT_GENE;
-
-        // Get the dropdown element
         const geneSelect = document.getElementById('geneSelect');
-
-        // Function to populate dropdown options
-        function populateGeneDropdown() {
-            if (!geneSelect) {
-                console.error('Gene select dropdown not found');
-                return;
-            }
-            
-            // Clear existing options
-            geneSelect.innerHTML = '';
-            
-            // Add options for each gene from the provided list
-            GENE_LIST.forEach(geneName => {
-                const option = document.createElement('option');
-                option.value = geneName;
-                option.textContent = geneName;
-                
-                // Set default selection
-                if (geneName === INITIAL_GENE) {
-                    option.selected = true;
-                }
-                
-                geneSelect.appendChild(option);
-            });
-        }
-
-        // Function to show selected gene tables and hide others
-        function showGeneTable(selectedGene) {
-            console.log('Switching to gene:', selectedGene);
-            const targetFile = GENE_FILE_MAP.get(selectedGene);
-            if (targetFile && targetFile !== CURRENT_REPORT_FILE) {
-                const targetUrl = new URL(targetFile, window.location.href);
-                targetUrl.searchParams.set('gene', selectedGene);
-                window.location.href = targetUrl.href;
-                return;
-            }
-
-            const currentUrl = new URL(window.location.href);
-            currentUrl.searchParams.set('gene', selectedGene);
-            window.history.replaceState(null, '', currentUrl.href);
-
-            // Hide all content wrappers
-            document.querySelectorAll('.content-wrapper').forEach(wrapper => {
-                wrapper.classList.remove('active');
-            });
-
-            // Show the one matching the selected gene
-            const selectedWrapper = document.getElementById(selectedGene);
-            if (selectedWrapper) {
-                selectedWrapper.classList.add('active');
-                console.log(`✓ Showing content for gene: ${selectedGene}`);
-            } else {
-                console.warn(`⚠️ No content-wrapper found for gene "${selectedGene}"`);
-            }
-        }
-
-
-
-        // Event listener for dropdown changes
-        if (geneSelect) {
-            geneSelect.addEventListener('change', function() {
-                clearAllFiltersForGene(); // Clear filters before switching
-                showGeneTable(this.value);
-                updateNavigationLinks();
-                hideEmptyColumns();
-            });
-        }
-
-        // Initialize the page
-        function init() {
-            console.log('Initializing gene selector...');
-            populateGeneDropdown();
-            showGeneTable(INITIAL_GENE);
-            updateNavigationLinks();
-        }
-
-        // Run initialization when page loads
-        document.addEventListener('DOMContentLoaded', setupHeaderTooltips);
-        document.addEventListener('DOMContentLoaded', init);
+        {{REPORT_NAVIGATION}}
+        initialiseReport(geneSelect, GENE_LIST, GENE_FILE_MAP, DEFAULT_GENE,
+                         'gene', clearAllFiltersForGene);
     </script>
 
 </body>

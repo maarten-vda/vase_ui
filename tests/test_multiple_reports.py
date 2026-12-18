@@ -57,8 +57,10 @@ class MultipleReportTests(unittest.TestCase):
             first, {"second.xlsx": second, "third.xlsx": third}
         )
 
-        self.assertEqual(counts["second.xlsx"], {"GENE1": 1, "GENE2": 0})
-        self.assertEqual(counts["third.xlsx"], {"GENE1": 0, "GENE2": 1})
+        self.assertEqual(counts["second.xlsx"], {"GENE1": 1})
+        self.assertEqual(counts["third.xlsx"], {"GENE2": 1})
+        self.assertEqual(counts["second.xlsx"]["GENE2"], 0)
+        self.assertEqual(counts["third.xlsx"]["GENE1"], 0)
 
     def test_writes_per_gene_intersection_columns(self):
         concatenated = pd.DataFrame({"Gene": ["GENE1"]})
@@ -75,6 +77,7 @@ class MultipleReportTests(unittest.TestCase):
             result = pd.read_excel(output_path)
 
         self.assertEqual(result.loc[0, "n_isec_other.xlsx"], 1)
+        self.assertTrue(result.loc[0, "shared_gene_other.xlsx"])
 
     def test_main_pairs_each_report_with_ped_and_calculates_peer_intersections(self):
         report_data = {
@@ -102,9 +105,10 @@ class MultipleReportTests(unittest.TestCase):
         stats_paths = []
 
         def fake_generate_per_gene_df(
-            families, selected, output, intersections, *, summarize, gene_panel
+            families, selected, output, intersections, *, summarize, gene_panel, predictor_means, gene_hit_rules
         ):
             self.assertIsNone(gene_panel)
+            self.assertEqual(len(gene_hit_rules.include), 7)
             self.assertEqual(summarize.keywords["proband_ids"], {"P1"} if "F1" in families else {"P2"})
             self.assertIsNone(summarize.keywords["go_enrichments_df"])
             generated_intersections.append((output, intersections))

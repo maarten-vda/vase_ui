@@ -12,6 +12,7 @@ from vase_ui import reference_data
 from vase_ui.gene_statistics import (
     calculate_gene_proband_stats,
     concatenate_dfs,
+    gene_carriers,
     generate_per_gene_df,
     get_go_enrichments,
 )
@@ -47,18 +48,71 @@ class GeneStatisticsTests(unittest.TestCase):
             },
         )
 
-    def test_workbook_counts_literal_genotypes_and_repeated_proband_keys(self):
+    def test_workbook_counts_distinct_heterozygous_sites_per_proband(self):
         calls = [
             {"P": "1/1:20", "parent": "0/1:8"},
             {"P": "1|1:30"},
             {"P": "0/0:14", "Q": "0/1:10"},
             {"P": "./.:.", "Q": "0/2:12"},
         ]
-        frame = pd.DataFrame({"merged2": [str(row) for row in calls]})
+        frame = pd.DataFrame({"merged2": [str(row) for row in calls]}).assign(
+            chrom="X", pos=[1, 2, 3, 4], ref="A", alts="C,G"
+        )
         self.assertEqual(
             calculate_gene_proband_stats(frame, {"P", "Q"}, {"P"}, True),
-            (1, 1, 4, 1),
+            (2, 2, 1, 2),
         )
+        frame.loc[3, "pos"] = 3
+        self.assertEqual(
+            calculate_gene_proband_stats(frame, {"P", "Q"}, {"P"}, True),
+            (2, 1, 0, 2),
+        )
+
+    def test_families_and_alleles_are_distinct_from_site_and_proband_counts(self):
+        rows = pd.DataFrame([
+            ("A", 1, "0/1", "2|0"),
+            ("A", 1, "0/1", "2|0"),
+            ("A", 2, "1/0", "0/0"),
+            ("A", 3, "./.", "0/."),
+        ], columns=["SYMBOL", "pos", "P1", "P2"]).assign(chrom="1", ref="A", alts="C,G")
+        second = rows.iloc[:1].assign(P1="0/0", P2="./.", P3="1|2")
+        reference = rows.assign(P1="0/0", P2="1/.", parent="1/1")
+        by_gene = gene_carriers({"F1": rows, "F2": second, "F3": reference}, {"P1", "P2", "P3"})
+        gene = by_gene["A"]
+        self.assertEqual(gene.probands, {"P1", "P2", "P3"})
+        self.assertEqual(gene.families, {"F1", "F2"})
+        self.assertEqual(len(gene.sites), 3)
+        self.assertEqual(gene.alleles, {
+            ("1", "1", "A", "C"), ("1", "1", "A", "G"), ("1", "2", "A", "C"),
+        })
+        self.assertEqual(gene.genotype_counts(set(), False), (0, 4, 1, 0))
+
+    def test_distinct_heterozygous_sites_ignore_phase_and_exclude_homozygotes(self):
+        frame = family_frame("P1", [
+            ("A", 1, "0/1"), ("A", 2, "0/1"), ("A", 3, "1|0"),
+            ("B", 4, "2/2"), ("B", 5, "1/2"),
+            ("C", 6, "0|2"), ("C", 6, "0|2"),
+        ])
+        frame.loc[6, "alts"] = "G,T"
+        _, stats, _, _ = self.summarize({"F1": frame})
+        self.assertEqual(stats["A"]["n_comp_het_probands"], 1)
+        self.assertEqual(stats["B"]["n_comp_het_probands"], 0)
+        self.assertEqual(stats["B"]["n_hom_probands"], 1)
+        self.assertEqual(stats["B"]["n_het_probands"], 1)
+        self.assertEqual(stats["C"]["n_comp_het_probands"], 0)
+        self.assertEqual(stats["C"]["n_unique_variants"], 2)
+
+    def test_workbook_uses_ped_sample_columns_even_without_html_raw_fields(self):
+        rows = pd.DataFrame([
+            ("A", 1, "DP:GT", "12:2/2"), ("A", 2, "GT:DP", "0|2:9"),
+            ("A", 3, "DP:GT", "15:1|2"), ("A", 4, "GT", "1/."),
+        ], columns=["Gene", "pos", "FORMAT", "P1"]).assign(chrom="1", ref="A", alts="C,G")
+        _, stats, _, _ = self.summarize({"F1": rows})
+        self.assertEqual(stats["A"]["n_het_probands"], 2)
+        self.assertEqual(stats["A"]["n_hom_probands"], 1)
+        self.assertEqual(stats["A"]["n_unique_variants"], 4)
+        self.assertEqual(stats["A"]["n_unique_alleles"], 4)
+        self.assertEqual(stats["A"]["n_families"], 1)
 
     def test_combined_rows_keep_sample_text_and_count_recurrent_sites_per_gene(self):
         variants, stats, genes, missing = self.summarize(self.sheets)
@@ -74,7 +128,10 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["B"]["n_recurrent"], 1)
         self.assertEqual(stats["B"]["n_chrX_hemizygotes"], 1)
         self.assertEqual(stats["C"]["gene_length"], 0)
-        self.assertEqual(stats["C"]["n_het_probands"], 0)
+        self.assertEqual(stats["C"]["n_het_probands"], 1)
+        self.assertEqual(stats["B"]["n_families"], 2)
+        self.assertEqual(stats["B"]["n_unique_variants"], 1)
+        self.assertEqual(stats["B"]["n_unique_alleles"], 1)
         self.assertEqual(stats["C"]["n_clinvar_pathogenic"], 0)
 
     def test_clinvar_counts_distinct_sites_with_exact_pathogenic_labels(self):
@@ -110,7 +167,8 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(get_go_enrichments("UA", scores), (0, 0.6, 0.9, None))
         self.assertEqual(get_go_enrichments(None, scores), ("", "", "", None))
         _, stats, _, missing = self.summarize(self.sheets, go_enrichments_df=scores)
-        self.assertEqual(stats["A"]["mean_go_enrichment"], 0)
+        self.assertEqual(stats["A"]["mean_go_enrichment"], 0.5)
+        self.assertIsNone(stats["C"]["mean_go_enrichment"])
         self.assertAlmostEqual(stats["B"]["mean_go_enrichment"], 0.6)
         self.assertEqual(stats["C"]["f_enrichment"], "")
         self.assertEqual(missing, "UC")
@@ -163,6 +221,10 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual([row[0] for row in rows], ["A", "B", "C"])
         self.assertEqual([row[-2:] for row in rows], [(1, 0), (0, 1), (0, 0)])
         self.assertEqual(frame["total_n_variants_undiagnosed"].tolist(), [2, 1, 0])
+        self.assertEqual(frame["n_families_undiagnosed"].tolist(), [1, 1, 0])
+        self.assertEqual(frame["n_unique_variants_undiagnosed"].tolist(), [1, 1, 0])
+        self.assertEqual(frame["n_unique_alleles_undiagnosed"].tolist(), [1, 1, 0])
+        self.assertEqual(frame["shared_gene_z.xlsx"].tolist(), [True, False, False])
         for column in header:
             if column.endswith("_undiagnosed"):
                 self.assertEqual(header[header.index(column) - 1], column.removesuffix("_undiagnosed"))
@@ -181,6 +243,15 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertFalse(any(column.endswith("_undiagnosed") for column in frame))
         self.assertEqual(subset.shape, (0, 0))
         self.assertEqual(subset_frame.shape, (0, 0))
+
+    def test_selected_families_without_retained_sites_still_get_zero_counts(self):
+        sheets = {"F1": self.sheets["F1"].iloc[:0], "F2": self.sheets["F2"]}
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "genes.xlsx"
+            generate_per_gene_df(sheets, ["F1"], output, summarize=self.summarize)
+            stats = pd.read_excel(output, index_col="Gene")
+        self.assertEqual(stats["n_families"].tolist(), [1, 1])
+        self.assertEqual(stats["n_families_undiagnosed"].tolist(), [0, 0])
 
     def test_empty_sheets_do_not_load_reference_databases(self):
         with (

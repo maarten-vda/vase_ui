@@ -2,7 +2,6 @@
 
 from contextlib import redirect_stdout
 import gzip
-from importlib.util import find_spec
 from io import StringIO
 import json
 from pathlib import Path
@@ -27,7 +26,6 @@ class GoEnrichmentTests(unittest.TestCase):
         self.output = root / "scores.tsv"
         self.genes.write_text("A\t2\nB\t3\n", encoding="utf-8")
         records = [
-            ("U0", 0, "C"),  # The first non-comment record is historically omitted.
             ("U1", 2, "F"), ("U1", 1, "F"), ("U1", 1, "F"), ("U1", 3, "P"),
             ("U2", 1, "F"), ("U2", 4, "P"), ("U2", 5, "C"),
             ("U3", 1, "F"), ("U3", 6, "C"),
@@ -36,6 +34,7 @@ class GoEnrichmentTests(unittest.TestCase):
             stream.write("!gaf-version: 2.2\n!comment\n")
             for accession, term, aspect in records:
                 stream.write(f"UniProtKB\t{accession}\tgene\tenables\tGO:{term}\tref\tEXP\t\t{aspect}\n")
+            stream.write("UniProtKB\tU1\tgene\tNOT|enables\tGO:0\tref\tEXP\t\tF\n")
         nodes = [{"id": f"go/GO_{i}", "lbl": f"term {i}"} for i in range(6)]
         self.ontology.write_text(json.dumps({"graphs": [{"nodes": nodes}]}), encoding="utf-8")
 
@@ -84,7 +83,6 @@ class GoEnrichmentTests(unittest.TestCase):
             with self.subTest(accession=accession):
                 self.assertEqual([scores[accession][f"{a}_enrichment"] for a in "FPC"], expected)
 
-    @unittest.skipUnless(find_spec("scipy"), "SciPy is required for GO percentile ranks")
     def test_written_tsv_uses_minimum_rank_for_ties_including_zero(self):
         genes = pd.DataFrame([["A", 2, "U1"], ["B", 3, "U2"]])
         with redirect_stdout(StringIO()):

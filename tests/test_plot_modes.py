@@ -37,8 +37,22 @@ class PlotModes(unittest.TestCase):
         with patch.object(report.annotations, 'prepare_annotations', side_effect=AssertionError):
             self.run_cli('--no-reports')
         self.assertEqual({p.name for p in self.output.iterdir()},
-                         {f'tooltip_annotations_vase_{name}.{ext}'
-                          for name in ('ideogram', 'read_depth') for ext in ('svg', 'pdf', 'png')})
+                         {f'tooltip_annotations_vase_{name}{suffix}'
+                          for name in ('ideogram', 'read_depth')
+                          for suffix in ('.svg', '.pdf', '.png', '_legend.txt')})
+
+    def test_workflow_is_generated_once_across_workbooks(self):
+        with patch('vase_ui.plots.workflow.write_workflow_pdf') as workflow, \
+             patch.object(report, 'generate_plots') as plots, \
+             patch.object(report.loader, 'load_report') as load:
+            report.main([
+                '--input', 'one.xlsx,two.xlsx', '--ped', 'one.ped,two.ped',
+                '--output', str(self.output), '--plots', 'all', '--no-reports',
+                '--plot-programmatic-workflow',
+            ])
+        workflow.assert_called_once_with(self.output / 'vase_workflow.pdf')
+        self.assertEqual(load.call_count, 2)
+        self.assertEqual(plots.call_count, 2)
 
     def test_none_runs_only_reports(self):
         with patch.object(report, 'generate_plots', side_effect=AssertionError), \

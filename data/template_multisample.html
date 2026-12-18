@@ -1210,6 +1210,7 @@
     </style>
 </head>
 <body>
+    {{LOADING_SCREEN}}
     <a href="{{PER_GENE_FPATH}}" class="stationary-button">View per-gene report</a>
 
     <nav class="sidebar" id="sidebar">
@@ -1273,10 +1274,6 @@
         const DEFAULT_PROBAND = {{DEFAULT_PROBAND}};
         const PROBAND_FILE_MAP = new Map({{PROBAND_FILE_MAP}});
         const CURRENT_REPORT_FILE = {{CURRENT_REPORT_FILE}};
-        const requestedProband = new URLSearchParams(window.location.search).get('proband');
-        const INITIAL_PROBAND = requestedProband && PROBAND_FILE_MAP.get(requestedProband) === CURRENT_REPORT_FILE
-            ? requestedProband
-            : DEFAULT_PROBAND;
         const probandSelect = document.getElementById('probandSelect');
 
         let activeFilters = {};
@@ -1422,16 +1419,7 @@
             headerTooltipHideTimer = window.setTimeout(closeActiveHeaderTooltip, 180);
         }
 
-        function setupHeaderTooltips() {
-            document.querySelectorAll('.header-tooltip').forEach(button => {
-                button.addEventListener('mouseenter', () => showHeaderTooltip(button));
-                button.addEventListener('focus', () => showHeaderTooltip(button));
-                button.addEventListener('mouseleave', scheduleCloseHeaderTooltip);
-                button.addEventListener('blur', scheduleCloseHeaderTooltip);
-            });
-
-            window.addEventListener('scroll', closeActiveHeaderTooltip, true);
-        }
+        window.addEventListener('scroll', closeActiveHeaderTooltip, true);
 
         function closeActiveFilterPopup() {
             if (openFilterPopup) {
@@ -1709,14 +1697,9 @@
             applyFilters(tableId);
         }
 
-        function getProbandIdFromTableId(tableId) {
-            const match = String(tableId).match(/^(.*?)-(?:core|inheritance|vep|other_predictors|gene|freq|clinical|remaining)_table$/);
-            return match ? match[1] : String(tableId);
-        }
-
         function getTablesForProband(tableId) {
-            const probandId = getProbandIdFromTableId(tableId);
-            return Array.from(document.querySelectorAll('table')).filter(table => table.id.startsWith(probandId + '-'));
+            const section = document.getElementById(tableId).closest('.content-wrapper');
+            return Array.from(section.querySelectorAll('table'));
         }
 
         function tablePassesFilters(table) {
@@ -1839,7 +1822,7 @@
 
         function clearAllFiltersForProband() {
             const currentProband = probandSelect.value;
-            const probandTables = document.querySelectorAll(`table[id^="${currentProband}-"]`);
+            const probandTables = document.getElementById(currentProband).querySelectorAll('table');
 
             probandTables.forEach(table => {
                 delete activeFilters[table.id];
@@ -1848,102 +1831,6 @@
             });
 
             closeActiveFilterPopup();
-        }
-
-        function hideEmptyColumns() {
-            document.querySelectorAll('table').forEach(table => {
-                const headerRow = table.querySelector('thead tr');
-                const tbody = table.querySelector('tbody');
-                if (!headerRow || !tbody) return;
-
-                const headers = headerRow.querySelectorAll('th');
-                const rows = tbody.querySelectorAll('tr');
-
-                headers.forEach((header, columnIndex) => {
-                    let hasValue = false;
-
-                    rows.forEach(row => {
-                        const cell = row.cells[columnIndex];
-                        if (!cell) return;
-                        const value = cell.textContent.trim();
-                        if (value && value !== '-' && value !== 'N/A') {
-                            hasValue = true;
-                        }
-                    });
-
-                    if (!hasValue) {
-                        header.style.display = 'none';
-                        rows.forEach(row => {
-                            const cell = row.cells[columnIndex];
-                            if (cell) cell.style.display = 'none';
-                        });
-                    }
-                });
-            });
-        }
-
-        function updateNavigationLinks() {
-            const currentProband = probandSelect.value;
-
-            document.querySelectorAll('.nav-links a').forEach(link => {
-                if (!link.dataset.baseHref) {
-                    link.dataset.baseHref = link.getAttribute('href');
-                }
-
-                const baseHref = link.dataset.baseHref || link.getAttribute('href');
-                const sectionName = baseHref.replace(/^#/, '').replace(/^.*?-/, '');
-                link.setAttribute('href', `#${currentProband}-${sectionName}`);
-            });
-        }
-
-        function showSection(selectedId) {
-            document.querySelectorAll('.content-wrapper').forEach(section => {
-                section.classList.remove('active');
-            });
-
-            const selectedSection = selectedId ? document.getElementById(selectedId) : null;
-            if (selectedSection) {
-                selectedSection.classList.add('active');
-                return;
-            }
-
-            const fallbackSection = document.querySelector('.content-wrapper');
-            if (fallbackSection) {
-                fallbackSection.classList.add('active');
-            }
-        }
-
-        function populateProbandDropdown() {
-            probandSelect.innerHTML = '';
-
-            PROBAND_TABS.forEach(probandId => {
-                const option = document.createElement('option');
-                option.value = probandId;
-                option.textContent = probandId.replace(/_/g, ' ').toUpperCase();
-                if (probandId === INITIAL_PROBAND) {
-                    option.selected = true;
-                }
-                probandSelect.appendChild(option);
-            });
-        }
-
-        function onProbandChange() {
-            const selectedProband = probandSelect.value;
-            const targetFile = PROBAND_FILE_MAP.get(selectedProband);
-            if (targetFile && targetFile !== CURRENT_REPORT_FILE) {
-                const targetUrl = new URL(targetFile, window.location.href);
-                targetUrl.searchParams.set('proband', selectedProband);
-                window.location.href = targetUrl.href;
-                return;
-            }
-
-            const currentUrl = new URL(window.location.href);
-            currentUrl.searchParams.set('proband', selectedProband);
-            window.history.replaceState(null, '', currentUrl.href);
-            clearAllFiltersForProband();
-            showSection(selectedProband);
-            updateNavigationLinks();
-            hideEmptyColumns();
         }
 
         function filterPopupActionTarget(event) {
@@ -2036,132 +1923,10 @@
 
         window.addEventListener('resize', () => closeActiveFilterPopup());
 
-        function init() {
-            populateProbandDropdown();
-            probandSelect.addEventListener('change', onProbandChange);
-
-            const fallbackDefault = INITIAL_PROBAND || (PROBAND_TABS.length > 0 ? PROBAND_TABS[0] : '');
-            showSection(fallbackDefault);
-            updateNavigationLinks();
-            hideEmptyColumns();
-            setupHeaderTooltips();
-        }
-
-        document.addEventListener('DOMContentLoaded', init);
-
-        document.addEventListener('DOMContentLoaded', function() {
-            document.querySelectorAll('table').forEach(table => {
-                const headerRow = table.querySelector('thead tr');
-                if (!headerRow) return;
-
-                const headers = headerRow.querySelectorAll('th');
-                const columnIndices = {};
-
-                headers.forEach((header, index) => {
-                    const headerLabel = header.querySelector('.header-label');
-                    const headerText = (headerLabel ? headerLabel.textContent : header.textContent).trim().toLowerCase();
-                    columnIndices[headerText] = index;
-                });
-
-                table.querySelectorAll('tbody tr').forEach(row => {
-                    row.querySelectorAll('td').forEach((cell, cellIndex) => {
-                        const text = cell.textContent.trim().toLowerCase();
-
-                        if (cellIndex === columnIndices['alphamissense_score']) {
-                            const score = parseFloat(text);
-                            if (!Number.isNaN(score)) {
-                                if (score > 0.972) {
-                                    cell.style.backgroundColor = '#fee2e2';
-                                    cell.style.color = '#991b1b';
-                                    cell.style.fontWeight = '700';
-                                } else if (score > 0.906) {
-                                    cell.style.backgroundColor = '#ffedd5';
-                                    cell.style.color = '#9a3412';
-                                    cell.style.fontWeight = '700';
-                                } else if (score > 0.792) {
-                                    cell.style.backgroundColor = '#fef9c3';
-                                    cell.style.color = '#854d0e';
-                                    cell.style.fontWeight = '700';
-                                }
-                            }
-                        }
-
-                        if (cellIndex === columnIndices['varity_r_score']) {
-                            const score = parseFloat(text);
-                            if (!Number.isNaN(score)) {
-                                if (score > 0.915) {
-                                    cell.style.backgroundColor = '#fee2e2';
-                                    cell.style.color = '#991b1b';
-                                    cell.style.fontWeight = '700';
-                                } else if (score > 0.842) {
-                                    cell.style.backgroundColor = '#ffedd5';
-                                    cell.style.color = '#9a3412';
-                                    cell.style.fontWeight = '700';
-                                } else if (score > 0.675) {
-                                    cell.style.backgroundColor = '#fef9c3';
-                                    cell.style.color = '#854d0e';
-                                    cell.style.fontWeight = '700';
-                                }
-                            }
-                        }
-
-                        if (cellIndex === columnIndices['esm1b_score']) {
-                            const score = parseFloat(text);
-                            if (!Number.isNaN(score)) {
-                                if (score < -14.0) {
-                                    cell.style.backgroundColor = '#fee2e2';
-                                    cell.style.color = '#991b1b';
-                                    cell.style.fontWeight = '700';
-                                } else if (score < -12.2) {
-                                    cell.style.backgroundColor = '#ffedd5';
-                                    cell.style.color = '#9a3412';
-                                    cell.style.fontWeight = '700';
-                                } else if (score < -10.7) {
-                                    cell.style.backgroundColor = '#fef9c3';
-                                    cell.style.color = '#854d0e';
-                                    cell.style.fontWeight = '700';
-                                }
-                            }
-                        }
-
-                        if (cellIndex === columnIndices['cadd_phred_score']) {
-                            const score = parseFloat(text);
-                            if (!Number.isNaN(score)) {
-                                if (score > 30) {
-                                    cell.style.backgroundColor = '#ffedd5';
-                                    cell.style.color = '#9a3412';
-                                    cell.style.fontWeight = '700';
-                                } else if (score > 26) {
-                                    cell.style.backgroundColor = '#fef9c3';
-                                    cell.style.color = '#854d0e';
-                                    cell.style.fontWeight = '700';
-                                }
-                            }
-                        }
-
-                        if (cellIndex === columnIndices['impact']) {
-                            if (text === 'high') {
-                                cell.classList.add('impact-high');
-                            } else if (text === 'moderate') {
-                                cell.classList.add('impact-moderate');
-                            } else if (text === 'low') {
-                                cell.classList.add('impact-low');
-                            } else if (text === 'modifier') {
-                                cell.classList.add('impact-modifier');
-                            }
-                        }
-
-                        if (cellIndex === columnIndices['filter']) {
-                            if (text === 'pass') {
-                                cell.classList.add('filter-pass');
-                            } else if (text.startsWith('gatk') || text.includes('filter')) {
-                                cell.classList.add('filter-fail');
-                            }
-                        }
-                    });
-                });
-            });
-        });
+        {{REPORT_NAVIGATION}}
+        initialiseReport(probandSelect, PROBAND_TABS, PROBAND_FILE_MAP, DEFAULT_PROBAND,
+                         'proband', clearAllFiltersForProband);
     </script>
 </body>
+</html>
 </html>

@@ -67,8 +67,9 @@ class AnnotationTests(unittest.TestCase):
         variants, stats, _, _ = concatenate_dfs(
             {"F": clean}, {"P"}, set(), x_genes=set(), gene_map={"ABC": "P123"}, uniprot_db={}
         )
-        self.assertEqual(stats["ABC"]["n_het_probands"], 0)
-        self.assertEqual(stats["ABC"]["n_comp_het_probands"], 6)
+        self.assertEqual(stats["ABC"]["n_het_probands"], 3)
+        self.assertEqual(stats["ABC"]["n_hom_probands"], 1)
+        self.assertEqual(stats["ABC"]["n_comp_het_probands"], 1)
         ped = pd.DataFrame([{
             "family_id": "F", "individual_id": "P", "father_id": "0", "mother_id": "0",
             "sex": 2, "affected": 2,

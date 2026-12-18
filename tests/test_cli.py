@@ -2,11 +2,13 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +46,8 @@ class CommandLineTests(unittest.TestCase):
         for option in (
             "--input", "--ped", "--output", "--panel", "--panel-filter",
             "--undiagnosed", "--go_scores", "--make_go_enrichments",
-            "--plots", "--no-reports",
+            "--plots", "--no-reports", "--plot-programmatic-workflow",
+            "--phenotype-similarity", "--figure-style", "--gene-hit-rules",
         ):
             self.assertIn(option, result.stdout.split())
 
@@ -52,11 +55,17 @@ class CommandLineTests(unittest.TestCase):
         paths = ("--input", "missing.xlsx", "--ped", "missing.ped")
         cases = [
             (("--input", "missing.xlsx"), "required: --ped"),
+            (("--plot-programmatic-workflow", "--input", "one.xlsx"), "required: --ped"),
+            (("--plot-programmatic-workflow", "--ped", "one.ped"), "required: --input"),
+            (("--plot-programmatic-workflow", "--plots", "all"), "require both --input and --ped"),
             ((*paths, "--plots", "unknown"), "invalid choice"),
             (("--input", "a.xlsx,b.xlsx", "--ped", "a.ped,"), "--ped must be a comma-separated list"),
             (("--input", "one/a.xlsx,two/a.xlsx", "--ped", "a,b"), "duplicate output names"),
             ((*paths, "--panel"), "argument --panel: expected one argument"),
             ((*paths, "--panel-filter"), "--panel-filter requires --panel"),
+            ((*paths, "--gene-hit-rules", "missing.rules", "--no-reports"), "--gene-hit-rules requires"),
+            (("--plot-programmatic-workflow", "--gene-hit-rules", "x.rules"), "require both --input and --ped"),
+            ((*paths, "--gene-hit-rules", "missing.rules"), "missing.rules"),
             ((*paths, "--panel_path", "genes.txt"), "unrecognized arguments: --panel_path"),
             ((*paths, "--panel-path", "genes.txt"), "unrecognized arguments: --panel-path"),
             (
@@ -70,6 +79,36 @@ class CommandLineTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+    def test_workflow_exports_overview_and_detail_pages(self):
+        output = Path("analysis results") / "diagrams"
+        result = self.run_cli("--plot-programmatic-workflow", "--output", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pdf = self.cwd / output / "vase_workflow.pdf"
+        overview = pdf.with_stem("vase_workflow_overview")
+        self.assertCountEqual(list(pdf.parent.iterdir()), [
+            pdf, overview, overview.with_suffix(".svg"), overview.with_suffix(".png"),
+        ])
+        content = pdf.read_bytes()
+        self.assertTrue(content.startswith(b"%PDF-"))
+        self.assertEqual(len(re.findall(rb"/Type /Page\b", content)), 5)
+        self.assertEqual(len(re.findall(rb"/Type /Page\b", overview.read_bytes())), 1)
+
+        # Every application module has a bubble. Qualify the three package initialisers.
+        svg = ElementTree.parse(overview.with_suffix(".svg"))
+        labels = [t.text for t in svg.findall(".//{*}text") if t.text.endswith(".py")]
+        scripts = [*ROOT.glob("*.py"), *(ROOT / "vase_ui").rglob("*.py")]
+        self.assertCountEqual(labels, [
+            f"{p.parent.name}/{p.name}" if p.name == "__init__.py" else p.name for p in scripts
+        ])
+
+    def test_workflow_with_data_outputs_disabled_defaults_to_working_directory(self):
+        result = self.run_cli(
+            "--plot-programmatic-workflow", "--plots", "none", "--no-reports",
+            "--input", "unused.xlsx", "--ped", "unused.ped",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.cwd / "vase_workflow.pdf").is_file())
 
     def test_missing_workbook_reports_an_error(self):
         result = self.run_cli(
@@ -93,6 +132,7 @@ class CommandLineTests(unittest.TestCase):
             for figure in ("ideogram", "read_depth")
             for extension in ("svg", "pdf", "png")
         }
+        expected.update(f"cohort v1.2_{name}_legend.txt" for name in ("ideogram", "read_depth"))
         output = Path("analysis results") / "cohort"
         result = self.run_cli(
             "--input", workbook,
