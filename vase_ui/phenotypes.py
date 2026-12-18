@@ -39,17 +39,34 @@ def load_phenotypes(path: str | Path) -> PhenotypeProfiles:
     """Read one participant and HPO term per TSV row, preserving textual IDs."""
     terms = defaultdict(set)
     with open(path, encoding="utf-8-sig", newline="") as source:
-        rows = csv.DictReader(source, delimiter="\t")
-        if not {"participant_id", "hpo_id"} <= set(rows.fieldnames or ()):
-            raise ValueError(f"{path} must have tab-separated participant_id and hpo_id headers")
+        rows = csv.reader(source, delimiter="\t")
+        columns = None
+        hpo_id = re.compile(r"HP:[0-9]{7}")
         for row in rows:
-            participant = (row["participant_id"] or "").strip()
-            term = (row["hpo_id"] or "").strip()
-            if not participant or not re.fullmatch(r"HP:[0-9]{7}", term):
-                raise ValueError(
-                    f"{path} line {rows.line_num} requires a participant_id and an HPO ID "
-                    "in the form HP:0000001"
-                )
+            fields = [value.strip() for value in row]
+            if columns is None:
+                names = [value.lower() for value in fields]
+                if "hpo_id" in names and ("proband_id" in names or "participant_id" in names):
+                    person = "proband_id" if "proband_id" in names else "participant_id"
+                    columns = names.index(person), names.index("hpo_id")
+                    continue
+                if len(fields) < 2 or not all(fields[:2]):
+                    continue
+                if len(fields) != 2 or not any(hpo_id.fullmatch(value) for value in fields):
+                    raise ValueError(
+                        f"{path} line {rows.line_num} requires two tab-separated IDs "
+                        "(one in the form HP:0000001) or participant_id and hpo_id headers"
+                    )
+                columns = (1, 0) if hpo_id.fullmatch(fields[0]) else (0, 1)
+
+            person_col, term_col = columns
+            if len(fields) <= max(columns):
+                continue
+            participant, term = fields[person_col], fields[term_col]
+            if not participant or not term:
+                continue
+            if not hpo_id.fullmatch(term):
+                raise ValueError(f"{path} line {rows.line_num} requires an HPO ID in the form HP:0000001")
             terms[participant].add(term)
     return {participant: frozenset(profile) for participant, profile in terms.items()}
 

@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--phenotype-similarity", metavar="PHENOTYPES_TSV",
-        help="Compare carrier HPO profiles from a tab-separated participant_id and hpo_id file",
+        help="Compare carrier HPO profiles from a TSV of proband IDs and HPO IDs in either order (header optional)",
     )
     parser.add_argument(
         "--phenotype-permutations", type=int, metavar="N",

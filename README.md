@@ -95,7 +95,7 @@ The separate `GenCC` worksheet retains the disease, inheritance mode, evidence l
 
 ### Comparing phenotypes offline
 
-Supply a tab-separated file with a header and one HPO term per row. Match `participant_id` to the individual ID in the PED, including any leading zeroes.
+Supply a tab-separated file with one proband ID and one HPO ID per row. The columns can appear in either order. The optional header uses `proband_id` (or `participant_id`) and `hpo_id`. Without a header, the first complete row identifies the HPO column by the `HP:` prefix followed by seven digits. Rows with either ID missing or blank are skipped. Match the proband ID to the individual ID in the PED, including any leading zeroes.
 
 ```tsv
 participant_id	hpo_id

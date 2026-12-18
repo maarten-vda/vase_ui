@@ -159,11 +159,26 @@ class PhenotypeTests(unittest.TestCase):
         self.assertEqual(len(pairs), 5)
         self.assertFalse(((pairs.participant_id_1 == "A") & (pairs.participant_id_2 == "B")).any())
 
-    def test_headers_and_invalid_rows(self):
+    def test_optional_headers_column_order_and_blank_ids(self):
+        for header, reverse in [
+            ("", False), ("", True), ("hpo_id\tproband_id\n", True),
+            ("participant_id\thpo_id\n", False),
+        ]:
+            rows = [("", "HP:0000003"), ("001", " "), (" 001 ", " HP:0000001 "),
+                    (" ", "HP:0000004"), ("003", ""), ("002", "HP:0000002")]
+            with self.subTest(header=header, reverse=reverse):
+                self.tsv.write_text(header + "\nshort\n" + "".join(
+                    "\t".join(pair[::-1] if reverse else pair) + "\n" for pair in rows
+                ))
+                self.assertEqual(phenotypes.load_phenotypes(self.tsv), {
+                    "001": {"HP:0000001"}, "002": {"HP:0000002"},
+                })
+
+    def test_invalid_rows(self):
         for content, message in [
             ("person\tterm\n", "participant_id and hpo_id"),
-            ("participant_id\thpo_id\n\tHP:0000001\n", "line 2"),
-            ("participant_id\thpo_id\n001\n", "line 2"),
+            ("001\tbad_id\n", "line 1"),
+            ("HP:0000001\t001\nbad_id\t002\n", "line 2"),
             ("participant_id\thpo_id\n001\tbad_id\n", "line 2"),
         ]:
             self.tsv.write_text(content)
