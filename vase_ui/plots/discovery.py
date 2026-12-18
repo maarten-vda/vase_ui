@@ -1,4 +1,4 @@
-"""Descriptive gene recurrence and validation of the GO similarity analysis."""
+"""Descriptive gene recurrence and validation of GO similarity and hu.MAP diffusion."""
 
 from collections import defaultdict
 from textwrap import fill
@@ -108,8 +108,7 @@ def _ranked_bars(items, title, note, xlabel, *, fractional=False):
     return fig
 
 
-def _go_means(report, genes):
-    scores = report.options.go_scores
+def _ranked_genes(report, genes, scores, *, humap=False):
     if scores is None:
         return []
     mapping = load_gene_map()
@@ -123,20 +122,27 @@ def _go_means(report, genes):
                 for gene, key in frame[["SYMBOL", column]].dropna().itertuples(index=False, name=None):
                     if not lookup.get(gene):
                         lookup[gene] = str(key).split(".")[0]
-    fields = [f"{a}_enrichment_norm" for a in "FPC"]
-    rows = scores.drop_duplicates("Key").set_index("Key")[fields]
+    rows = scores.drop_duplicates("Key").set_index("Key")
     means = []
     for gene, key in lookup.items():
-        if key in rows.index:
-            mean = mean_go_score(*rows.loc[key])
-            if mean is not None:
-                means.append((gene, mean))
+        if key not in rows.index:
+            continue
+        if humap:
+            if rows.at[key, "humap_is_seed"]:
+                continue
+            mean = rows.at[key, "humap_score_norm"]
+        elif "mean_go_enrichment" in rows:
+            mean = rows.at[key, "mean_go_enrichment"]
+        else:
+            mean = mean_go_score(*(rows.at[key, f"{a}_enrichment_norm"] for a in "FPC"))
+        if pd.notna(mean):
+            means.append((gene, mean))
     return sorted(means, key=lambda pair: (-pair[1], pair[0]))
 
 
-def held_out_genes(evaluated):
-    top = evaluated.sort_values(["rank_percent", "Gene"]).head(15)
-    fig, ax = common.panel("Recovery of held-out genes",
+def held_out_genes(evaluated, limit, label):
+    top = evaluated.sort_values(["rank_percent", "Gene"]).head(limit)
+    fig, ax = common.panel(f"{label} recovery of held-out genes",
                            f"Best {len(top)} of {len(evaluated)} evaluated   ·   "
                            "Bars span tied ranks   ·   Lower is better",
                            height=max(3, 1.65 + .245 * len(top)), left=.24)
@@ -150,12 +156,13 @@ def held_out_genes(evaluated):
     return fig
 
 
-def validation_curve(evaluated):
+def validation_curve(evaluated, thresholds, label):
     cutoffs = np.arange(101)
     recovery = recovery_curve(evaluated, cutoffs)
-    note = "   ·   ".join(f"Top {k}% recovered {recovery[k]:.1f}%" for k in (1, 5, 10))
+    values = recovery_curve(evaluated, np.asarray(thresholds))
+    note = "   ·   ".join(f"Top {k:g}% recovered {v:.1f}%" for k, v in zip(thresholds, values))
     fig, ax = common.panel("Leave-one-gene-out validation", note)
-    ax.plot(cutoffs, recovery, color=common.TEAL, lw=2, label="GO similarity")
+    ax.plot(cutoffs, recovery, color=common.TEAL, lw=2, label=label)
     ax.plot([0, 100], [0, 100], color=common.SPINE_COLOR, ls="--", label="Random ranking")
     ax.set(xlim=(0, 100), ylim=(0, 100), xlabel="Top fraction of candidates reviewed (%)",
            ylabel="Held-out genes recovered (%)")
@@ -164,7 +171,8 @@ def validation_curve(evaluated):
     return fig
 
 
-def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation: pd.DataFrame | None):
+def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation: pd.DataFrame | None,
+                      humap_validation: pd.DataFrame | None = None):
     """Use VASE input rows, like the other plots, and apply no new rarity threshold."""
     folder = common.DISCOVERY
     carriers = gene_carriers(report.families, report.probands)
@@ -180,19 +188,30 @@ def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation
         "symbols retained from the previous step. The final recurrence subset is descriptive "
         "and does not restrict the reports."
     )
-    means = _go_means(report, carriers)
+    options = report.options
+    plots = options.params["plots"]
+    top_count = plots["top_genes"]
+    humap = _ranked_genes(report, carriers, options.humap_scores, humap=True)
+    if humap:
+        fig = _ranked_bars(humap[:top_count], "Genes with the highest hu.MAP scores",
+                           f"{len(humap):,} scored non-seed gene{'s' if len(humap) != 1 else ''} in the report",
+                           "hu.MAP RWR percentile", fractional=True)
+        yield folder, "humap_top_genes", fig, (
+            "Highest network diffusion percentiles among report genes. Training accessions are excluded."
+        )
+    means = _ranked_genes(report, carriers, options.go_scores)
     if means:
         group = f"{len(means):,} scored gene{'s' if len(means) != 1 else ''} in the report"
-        fig = _ranked_bars(means[:15], "Genes with the highest GO similarity",
+        fig = _ranked_bars(means[:top_count], "Genes with the highest GO similarity",
                            f"{group}   ·   Ranked by mean percentile",
                            "Mean GO enrichment", fractional=True)
         yield folder, "go_top_genes", fig, (
             f"Highest mean GO scores among {group}. "
-            "The mean includes molecular function, biological process and cellular component "
+            "The mean uses the configured weights for molecular function, process and component "
             "percentiles. Training genes may appear in this ranking."
         )
     if terms is not None and not terms.empty:
-        top = terms.nlargest(10, "Count")
+        top = terms.nlargest(plots["top_go_terms"], "Count")
         labels = [(f"{row.GO_Term if pd.notna(row.GO_Term) else row.GO_ID} ({row.aspect})", row.Count)
                   for row in top.itertuples()]
         fig = _ranked_bars(labels, "Most frequent GO terms in the training genes",
@@ -202,18 +221,21 @@ def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation
             "Most frequent terms in the GO scoring input. Each gene contributes its proband "
             "count once per distinct term. A proband may contribute to multiple terms."
         )
-    if validation is None:
-        return
-    evaluated = validation[validation["status"].eq("evaluated")]
-    if evaluated.empty:
-        return
-    yield folder, "go_held_out_genes", held_out_genes(evaluated), (
-        f"Ranks of held-out genes across {len(evaluated):,} folds. All contributions from "
-        "the held-out accession were removed before rescoring. Dots show midranks among "
-        "non-training accessions. Lines show the first and last tied positions."
-    )
-    yield folder, "go_validation_curve", validation_curve(evaluated), (
-        f"Recovery of {len(evaluated):,} held-out accessions by mean GO percentile. Each fold "
-        "contributes equally. Recovery is averaged over possible orders within ties. "
-        "The diagonal gives the expectation under random ranking."
-    )
+    thresholds = options.params["validation"]["recovery_thresholds"]
+    for name, label, folds in [("go", "GO similarity", validation),
+                               ("humap", "hu.MAP RWR", humap_validation)]:
+        if folds is None:
+            continue
+        evaluated = folds[folds["status"].eq("evaluated")]
+        if evaluated.empty:
+            continue
+        held = held_out_genes(evaluated, plots["top_held_out_genes"], label)
+        yield folder, f"{name}_held_out_genes", held, (
+            f"{label} ranks across {len(evaluated):,} held-out accessions. Dots show midranks among "
+            "non-training accessions. Lines show the first and last tied positions."
+        )
+        yield folder, f"{name}_validation_curve", validation_curve(evaluated, thresholds, label), (
+            f"{label} recovery of {len(evaluated):,} held-out accessions. Each fold contributes equally. "
+            "Recovery is averaged over possible orders within ties. "
+            "The diagonal gives the expectation under random ranking."
+        )

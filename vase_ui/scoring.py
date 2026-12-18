@@ -1,0 +1,86 @@
+"""Shared gene input, accession-level folds and retrieval statistics."""
+
+from collections import defaultdict
+import csv
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import reference_data
+
+
+def read_genes(path, *, offline=False, gene_map=None):
+    """Return symbol, training weight and accession. Uniform inputs vote once per accession."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+        rows = [row for row in csv.reader(stream, delimiter="\t") if row and row != [""]]
+    if not rows or len(rows[0]) not in (1, 2) or any(len(row) != len(rows[0]) for row in rows):
+        raise ValueError("Expected a headerless list of gene symbols or a two-column gene/count TSV")
+    uniform = len(rows[0]) == 1
+    mapping = dict(reference_data.load_gene_map() if gene_map is None else gene_map)
+    records = []
+    seen = set()
+    for row in rows:
+        symbol = row[0].strip()
+        count = "1" if uniform else row[1].strip()
+        if not symbol or not count.isdecimal() or int(count) <= 0:
+            raise ValueError("Expected a gene symbol and optional positive integer count, without a header")
+        if symbol not in mapping:
+            mapping[symbol] = "" if offline else reference_data.uniprot_from_gene_name(symbol)
+        key = mapping[symbol]
+        if uniform and key and key in seen:
+            continue
+        seen.add(key)
+        records.append((symbol, int(count), key))
+    return pd.DataFrame(records)
+
+
+class Seeds:
+    """Aggregate aliases before splitting so no held-out accession contributes to training."""
+
+    def __init__(self, genes, keys, missing_status):
+        lookup = {key: i for i, key in enumerate(keys)}
+        self.weights = np.zeros(len(keys))
+        self.missing = []
+        aliases = defaultdict(set)
+        for symbol, count, key in genes[[0, 1, 2]].itertuples(index=False, name=None):
+            if key not in lookup:
+                self.missing.append(dict(Gene=symbol, Key=key, status=missing_status))
+                continue
+            i = lookup[key]
+            self.weights[i] += count
+            aliases[i].add(symbol)
+        self.names = {i: ", ".join(sorted(names)) for i, names in aliases.items()}
+        self.indices = np.flatnonzero(self.weights)
+
+    def training(self, indices):
+        weights = np.zeros_like(self.weights)
+        weights[indices] = self.weights[indices]
+        return weights
+
+
+def retrieval(scores, training, held):
+    """Yield exact rank intervals within the fixed background minus training accessions."""
+    candidates = scores[training == 0]
+    for i in held:
+        best = int(np.count_nonzero(candidates > scores[i])) + 1
+        worst = int(np.count_nonzero(candidates >= scores[i]))
+        yield dict(n_candidates=len(candidates), rank_min=best, rank_max=worst,
+                   rank_percent=100 * (best + worst) / (2 * len(candidates)))
+
+
+def leave_one_out(model, seeds, settings, score_name):
+    rows = list(seeds.missing)
+    for i, symbol in seeds.names.items():
+        row = dict(Gene=symbol, Key=model.keys[i], n_training=len(seeds.names) - 1,
+                   **model.details(i, settings))
+        rows.append(row)
+        if not row["n_training"]:
+            row["status"] = "no other training genes"
+            continue
+        training = seeds.weights.copy()
+        training[i] = 0
+        scores = model.score(training, settings)
+        row.update(next(retrieval(scores, training, [i])))
+        row.update(status="evaluated", **{score_name: scores[i]})
+    return pd.DataFrame(rows)

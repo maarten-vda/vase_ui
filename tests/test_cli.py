@@ -48,7 +48,7 @@ class CommandLineTests(unittest.TestCase):
             "--undiagnosed", "--go_scores", "--make_go_enrichments",
             "--plots", "--no-reports", "--plot-programmatic-workflow",
             "--phenotype-similarity", "--figure-style", "--gene-hit-rules",
-            "--phenotype-permutations", "--phenotype-seed", "--gencc",
+            "--phenotype-permutations", "--phenotype-seed", "--gencc", "--methods-report",
         ):
             self.assertIn(option, result.stdout.split())
 

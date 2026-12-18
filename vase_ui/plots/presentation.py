@@ -118,6 +118,7 @@ _GROUPS = {
     'cohort_characteristics': ('variants_per_proband', 'recurrence', 'variant_type', 'zygosity'),
     'gene_discovery': ('gene_recurrence', 'candidate_filtering'),
     'go_similarity': ('go_top_terms', 'go_top_genes'),
+    'humap_validation': ('humap_held_out_genes', 'humap_validation_curve'),
     'go_validation': ('go_held_out_genes', 'go_validation_curve'),
 }
 _PANEL_NAMES = {name for members in _GROUPS.values() for name in members}

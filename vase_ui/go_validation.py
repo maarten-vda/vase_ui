@@ -6,6 +6,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .params import load_params
+from .scoring import Seeds, leave_one_out
+
 
 ASPECTS = ("F", "P", "C")
 VALIDATION_COLUMNS = [
@@ -50,51 +53,52 @@ def _incidence(records: Mapping[str, Mapping], aspect: str):
     return rows, columns, frequencies, np.bincount(rows, minlength=len(records))
 
 
-def validate_genes(genes: pd.DataFrame, records: Mapping[str, Mapping]) -> pd.DataFrame:
-    """Evaluate one fold per mapped accession, excluding every alias and duplicate.
+class GoModel:
+    """Use one incidence representation for production, validation and grid search."""
 
-    Each fold recomputes all term weights, raw scores and minimum percentile
-    ranks. The fixed annotation background is shared with the main scorer.
-    Only the final retrieval ranking excludes the remaining training genes.
-    """
-    lookup = {key: i for i, key in enumerate(records)}
-    weights = np.zeros(len(records))
-    symbols = {}
-    rows = []
-    for symbol, count, key in genes[[0, 1, 2]].itertuples(index=False, name=None):
-        if key not in lookup:
-            rows.append({"Gene": symbol, "Key": key, "status": "no GO annotations"})
-            continue
-        idx = lookup[key]
-        weights[idx] += count
-        symbols.setdefault(idx, set()).add(str(symbol))
+    missing_status = "no GO annotations"
 
-    matrices = [_incidence(records, aspect) for aspect in ASPECTS] if symbols else []
-    keys = list(records)
-    for idx, aliases in symbols.items():
-        row = {"Gene": ", ".join(sorted(aliases)), "Key": keys[idx],
-               "n_training": len(symbols) - 1, "n_terms": sum(m[3][idx] for m in matrices)}
-        rows.append(row)
-        if len(symbols) < 2:
-            row["status"] = "no other training genes"
-            continue
-        training = weights.copy()
-        training[idx] = 0
-        ranks = np.zeros(len(records))
-        for accessions, terms, frequencies, lengths in matrices:
-            # Recompute using the remaining seed genes. Subtracting a seed's
-            # own score would leave its influence on the other candidates.
-            term_weights = np.bincount(terms, weights=training[accessions]) / frequencies
-            totals = np.bincount(accessions, weights=term_weights[terms], minlength=len(records))
-            raw = totals / np.maximum(lengths, 1)
-            ranks += pd.Series(raw).rank(method="min").to_numpy()
-        candidates = ranks[training == 0]
-        best = int(np.count_nonzero(candidates > ranks[idx])) + 1
-        worst = int(np.count_nonzero(candidates >= ranks[idx]))
-        row.update(status="evaluated", n_candidates=len(candidates), rank_min=best, rank_max=worst,
-                   rank_percent=100 * (best + worst) / (2 * len(candidates)),
-                   mean_go_enrichment=ranks[idx] / (3 * len(records)))
-    return pd.DataFrame(rows, columns=VALIDATION_COLUMNS)
+    def __init__(self, records):
+        self.keys = list(records)
+        self.matrices = [_incidence(records, aspect) for aspect in ASPECTS]
+        self._last = None
+
+    def validate(self, seeds, settings):
+        folds = leave_one_out(self, seeds, settings, "mean_go_enrichment")
+        return folds.reindex(columns=VALIDATION_COLUMNS)
+
+    def details(self, i, settings):
+        return {"n_terms": sum(m[3][i] for m in self.matrices)}
+
+    def aspects(self, training, settings):
+        # Consecutive aspect-weight trials share the same three percentile vectors.
+        beta, gamma = settings["frequency_exponent"], settings["annotation_exponent"]
+        signature = beta, gamma, training.tobytes()
+        if signature != self._last:
+            raw = {}
+            for aspect, (rows, terms, frequencies, lengths) in zip(ASPECTS, self.matrices):
+                counts = np.bincount(terms, weights=training[rows])
+                try:
+                    with np.errstate(divide="raise", over="raise", invalid="raise"):
+                        term_weights = counts / frequencies ** beta
+                        totals = np.bincount(rows, weights=term_weights[terms], minlength=len(training))
+                        raw[aspect] = totals / np.maximum(lengths, 1.) ** gamma
+                except FloatingPointError as error:
+                    raise ValueError("GO exponents exceed the numerical range of this dataset") from error
+            self.raw = pd.DataFrame(raw)
+            self.ranks = self.raw.rank(method="min").to_numpy()
+            self._last = signature
+        return self.raw
+
+    def score(self, training, settings):
+        self.aspects(training, settings)
+        return np.average(self.ranks, weights=settings["aspect_weights"], axis=1) / len(self.keys)
+
+
+def validate_genes(genes: pd.DataFrame, records: Mapping[str, Mapping], settings=None) -> pd.DataFrame:
+    model = GoModel(records)
+    seeds = Seeds(genes, model.keys, model.missing_status)
+    return model.validate(seeds, settings or load_params()["go"])
 
 
 def recovery_curve(evaluated: pd.DataFrame, percentages: np.ndarray) -> np.ndarray:

@@ -21,22 +21,26 @@ def generate_plots(
     *,
     export: Callable[[Figure, str | Path, PdfPages | None], None] | None = None,
     figure_style: str = 'standard',
+    plot_params=None,
     extra_figures: Iterable[tuple[str, str, Figure | None, str]] | None = None,
-) -> None:
+) -> list[Path]:
     """Render filtered worksheets before transcript rows are grouped for reports.
 
     Basic mode exports density and depth beside the output prefix. Full mode
     places every available figure in its category and appends it to the PDF.
     """
     if mode == 'none':
-        return
+        return []
 
+    from ..params import load_params
     from . import common
+
+    plot_params = plot_params or load_params()["plots"]
 
     frames = common.plot_frames(dfs)
     if not frames:
         print(f"No variants available for {output_name}")
-        return
+        return []
 
     import matplotlib as mpl
     import pandas as pd
@@ -51,12 +55,16 @@ def generate_plots(
     calls = carrier_calls(frames, probands, detailed=all_plots)
     depths, missing = carrier_depths(calls)
     presentation = Presentation(figure_style, missing)
+    written = []
 
     def save(plot: Plot, prefix: str | Path, pdf) -> None:
         Path(f'{prefix}_legend.txt').write_text(plot.legend + '\n', encoding='utf-8')
         if pdf is not None:
             pdf.legend = plot.legend
         export(plot.figure, prefix, pdf)
+        written.append(Path(f'{prefix}_legend.txt'))
+        if export is common.save_figure:
+            written.extend(Path(f'{prefix}.{ext}') for ext in common.EXPORT_FORMATS)
 
     def basic_figure(fig: Figure, prefix: str, pdf) -> None:
         name = 'ideogram' if prefix.endswith('_ideogram') else 'read_depth'
@@ -80,7 +88,8 @@ def generate_plots(
     if figure_style == 'thesis':
         style['font.size'] = 9
     with mpl.rc_context(style), book as pdf:
-        result = plot_variant_ideogram(variants, location_prefix, pdf, export=basic_figure)
+        result = plot_variant_ideogram(variants, location_prefix, pdf, export=basic_figure,
+                                        bin_bp=plot_params["ideogram_bin_bp"])
         duplicates = len(variants) - result['plotted'] - result['skipped']
         print(f"Ideogram: {len(variants)} rows, {result['plotted']} unique variants, "
               f"{duplicates} duplicate rows, {result['skipped']} skipped")
@@ -93,7 +102,7 @@ def generate_plots(
         if all_plots:
             from .cohort import additional_figures
 
-            for folder, name, fig in additional_figures(frames, calls, probands):
+            for folder, name, fig in additional_figures(frames, calls, probands, plot_params):
                 if fig is not None:
                     save(presentation.prepare(fig, name), root / folder / name, pdf)
             for folder, name, fig, legend in extra_figures or ():
@@ -104,3 +113,6 @@ def generate_plots(
                 (root / 'multi_panel').mkdir(exist_ok=True)
                 save(plot, root / 'multi_panel' / name, pdf)
             print(f"Generated {pdf.get_pagecount()} figures in {root}")
+            if pdf.get_pagecount():
+                written.append(root / f'{stem}_visualisations.pdf')
+    return written

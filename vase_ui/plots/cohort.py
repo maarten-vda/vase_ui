@@ -104,7 +104,7 @@ def carrier_figures(
 
 
 def additional_figures(
-    dfs: Mapping[str, pd.DataFrame], calls: CarrierCalls, probands: Collection[str],
+    dfs: Mapping[str, pd.DataFrame], calls: CarrierCalls, probands: Collection[str], plot_params=None,
 ) -> Iterator[tuple[str, str, Figure | None]]:
     """Yield one figure at a time in the order used by the combined PDF."""
     yield from carrier_figures(dfs, calls, probands)
@@ -123,7 +123,7 @@ def additional_figures(
     rows.index = rows.groupby(VARIANT, dropna=False, sort=False).ngroup()
     completeness: dict[str, float] = {}
     yield from variant_figures(rows, completeness)
-    yield from score_figures(score_table(rows), rows.index.nunique(dropna=False), completeness)
+    yield from score_figures(score_table(rows), rows.index.nunique(dropna=False), completeness, plot_params)
     if completeness:
         fig = categories(
             completeness, 'Annotation completeness', 'Variants annotated (%)', limit=len(completeness)

@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from pathlib import Path
+import math
 import subprocess
 import sys
 
@@ -86,12 +87,29 @@ def filter_families(
     }
 
 
+def is_score_file(path, model):
+    """Detect scores by their header, independent of the filename."""
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        first = stream.readline().rstrip("\r\n")
+    if model == "humap" and {"uniprot_id", "rwr_score", "is_seed"} <= set(first.split(",")):
+        return True
+    header = first.split("\t")
+    if "Key" not in header:
+        return False
+    required = ({"F_enrichment_norm", "P_enrichment_norm", "C_enrichment_norm"} if model == "go"
+                else {"humap_score", "humap_score_norm", "humap_is_seed"})
+    if not required.issubset(header):
+        raise ValueError(f"Invalid {model} score header in {path}. Expected {sorted(required)}")
+    return True
+
+
 def load_go_scores(
     scores_path: str | Path | None,
     enrichment_input: str | Path | None,
     output_directory: str | Path | None = None,
     *,
     offline: bool = False,
+    params_path=None,
 ) -> pd.DataFrame | None:
     """Read supplied scores or generate one reusable TSV for all input workbooks."""
     if enrichment_input:
@@ -101,10 +119,52 @@ def load_go_scores(
                    "--output", str(scores_path)]
         if offline:
             command.append("--offline")
+        if params_path:
+            command.extend(["--params", str(params_path)])
         subprocess.run(command, check=True)
     if scores_path:
-        return pd.read_csv(scores_path, sep="\t")
+        if not is_score_file(scores_path, "go"):
+            raise ValueError("Expected a GO score TSV with a Key column")
+        scores = pd.read_csv(scores_path, sep="\t", dtype={"Key": str})
+        fields = [f"{a}_enrichment_norm" for a in "FPC"]
+        for field in [*fields, "mean_go_enrichment"]:
+            if field in scores:
+                values = pd.to_numeric(scores[field], errors="raise")
+                if not values.dropna().between(0, 1).all():
+                    raise ValueError(f"Invalid GO percentile in {field}")
+        if "mean_go_enrichment" not in scores:
+            scores["mean_go_enrichment"] = scores[fields].mean(axis=1, skipna=False)
+        return scores
     return None
+
+
+def load_humap_scores(source, directory, params, offline):
+    if is_score_file(source, "humap"):
+        path = Path(source)
+    else:
+        from .humap import generate_scores
+        from .scoring import read_genes
+        path = Path(directory or ".") / "humap_scores.tsv"
+        generate_scores(read_genes(source, offline=offline), path, params)
+    with path.open(encoding="utf-8-sig") as stream:
+        legacy = "uniprot_id" in stream.readline().strip().split(",")
+    if legacy:
+        scores = pd.read_csv(path, dtype={"uniprot_id": str}).rename(columns={
+            "uniprot_id": "Key", "rwr_score": "humap_score", "is_seed": "humap_is_seed", "gene_name": "Gene"
+        })
+        scores["humap_score_norm"] = pd.to_numeric(scores.humap_score).rank(method="min", pct=True)
+    else:
+        scores = pd.read_csv(path, sep="\t", dtype={"Key": str})
+    if scores["Key"].duplicated().any() or scores["Key"].isna().any():
+        raise ValueError("Expected unique hu.MAP accessions")
+    if not scores["humap_is_seed"].isin([True, False]).all():
+        raise ValueError("Expected boolean humap_is_seed values")
+    scores["humap_is_seed"] = scores["humap_is_seed"].astype(bool)
+    raw = pd.to_numeric(scores.humap_score)
+    norm = pd.to_numeric(scores.humap_score_norm)
+    if scores.empty or not norm.between(0, 1).all() or not raw.between(0, math.inf, inclusive="left").all():
+        raise ValueError("Invalid hu.MAP scores")
+    return scores, path
 
 
 def load_report(
@@ -128,7 +188,9 @@ def load_report(
         families=filter_families(families, options.gene_panel) if options.panel_filter else families,
         options=options,
         n_input_genes=before_panel,
+        n_input_rows=sum(map(len, families.values())),
     )
+    report.n_panel_rows = sum(map(len, report.families.values()))
     for family, rows in report.families.items():
         matched = matching_transcripts(rows, report.probands)
         if len(matched) != len(rows):
@@ -142,27 +204,32 @@ def group_variants(df: pd.DataFrame) -> pd.DataFrame:
     def aggregate(values: pd.Series) -> object:
         if values.name == ALT_INDICES:
             return ",".join(sorted({i for value in values for i in value.split(",") if i}, key=int))
-        if values.name in {"INHERITANCE", "CLIN_SIG"}:
-            # A site can have a model or ClinVar annotation on a later transcript.
-            return ",".join(sorted(set(values.dropna().map(str))))
-        # The first transcript determines the value even when a later one has data.
-        return values.iloc[0] if values.notnull().any() else None
+        return ",".join(sorted(set(values.dropna().map(str))))
 
     keys = ["chrom", "pos", "ref", "alts"]
     keys.extend(field for field in ("Gene", "SYMBOL") if field in df)
-    # Preserve a whole annotation row, including missing values. Don't mix
-    # fields from unrelated transcripts or different genes at an overlapping site.
-    if "MANE_SELECT" in df or "CANONICAL" in df:
-        rank = pd.Series(2, index=df.index)
-        if "CANONICAL" in df:
-            flag = df["CANONICAL"].astype(str).str.strip().str.upper()
-            rank.loc[flag.isin(["YES", "1", "1.0", "TRUE"])] = 1
-        if "MANE_SELECT" in df:
-            mane = df["MANE_SELECT"].fillna("").astype(str).str.strip().str.upper()
-            rank.loc[~mane.isin(["", "-", ".", "0", "NO", "FALSE", "NONE", "NAN", "N/A"])] = 0
-        df = df.iloc[rank.to_numpy().argsort(kind="stable")]
-    df = df.dropna(subset=keys[:4])
-    if len(keys) == len(df.columns):
-        # A minimal site-and-gene table has no transcript fields to aggregate.
-        return df.drop_duplicates(keys).sort_values(keys, ignore_index=True)
-    return df.groupby(keys, as_index=False, dropna=False).agg(aggregate)
+    combined = [c for c in ("INHERITANCE", "CLIN_SIG", ALT_INDICES) if c in df]
+    # Rank on a narrow table. Its index identifies physical worksheet rows,
+    # even after ALT filtering or when the input index has duplicate labels.
+    selection = df[keys + combined].copy(deep=False)
+    selection.index = pd.RangeIndex(len(df))
+    selection["_rank"] = 2
+    if "CANONICAL" in df:
+        flag = df["CANONICAL"].astype(str).str.strip().str.upper()
+        selection.loc[flag.isin(["YES", "1", "1.0", "TRUE"]).to_numpy(), "_rank"] = 1
+    if "MANE_SELECT" in df:
+        mane = df["MANE_SELECT"].fillna("").astype(str).str.strip().str.upper()
+        missing = mane.isin(["", "-", ".", "0", "NO", "FALSE", "NONE", "NAN", "N/A"])
+        selection.loc[~missing.to_numpy(), "_rank"] = 0
+    selection = selection.dropna(subset=keys[:4])
+    if selection.empty:
+        return df.iloc[:0].set_index(keys, drop=False)
+
+    groups = selection.groupby(keys, dropna=False)
+    # idxmin picks the first row in a tie. Taking entire rows preserves blanks
+    # on that transcript without aggregating hundreds of unrelated CSQ fields.
+    positions = groups["_rank"].idxmin().to_numpy()
+    result = df.iloc[positions].reset_index(drop=True)
+    for column in combined:
+        result[column] = groups[column].agg(aggregate).to_numpy()
+    return result[keys + [column for column in df if column not in keys]]

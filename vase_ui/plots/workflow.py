@@ -305,18 +305,18 @@ def auxiliary(a):
     # Two independent call chains. The diagrams share vertical rhythm, not data.
     left = [
         ("loader.py", "load_go_scores",
-         "With --go_scores, read a TSV directly and",
-         "skip the calculation below. With neither flag,",
-         "return None. --make_go_enrichments runs",
-         "make_go_enrichments.py as a subprocess."),
+         "Both GO flags accept saved scores. For a",
+         "gene list, --make_go_enrichments runs",
+         "make_go_enrichments.py as a subprocess",
+         "with the current parameter file."),
         ("make_go_enrichments.py", "main",
-         "Read gene symbols and proband counts from",
-         "a headerless TSV. add_uniprot_ids() uses",
+         "Read symbols and optional counts from",
+         "a headerless TSV. read_genes() uses",
          "the cached symbol map in reference_data.py",
          "and queries UniProt for unmapped genes."),
         ("make_go_enrichments.py", "preload_goa",
-         "Read goa_human.gaf.gz, skipping comments",
-         "and the first data record. preprocess_json()",
+         "Read positive annotations in the GAF file.",
+         "The preprocess_json() helper",
          "indexes labels in go.json. Use separate sets",
          "for function, process and component (F/P/C)."),
         ("make_go_enrichments.py", "_count_terms",
@@ -325,15 +325,15 @@ def auxiliary(a):
          "count to each term. Return three tables of",
          "GO identifiers, labels and weighted counts."),
         ("make_go_enrichments.py", "_write_scores",
-         "Group background terms by accession.",
-         "get_global_counts() divides the number of",
-         "accessions carrying each term by the total",
-         "number of background accessions."),
-        ("make_go_enrichments.py", "get_go_scaled_count",
-         "For each accession and aspect, sum matching",
-         "term counts divided by background frequency.",
-         "_write_scores() divides by all terms in that",
-         "aspect and uses zero for an empty set."),
+         "Group terms by accession. Each frequency",
+         "is the fraction of background accessions",
+         "carrying the term. Calculate raw scores",
+         "using the two configured exponents."),
+        ("go_validation.py", "GoModel.score",
+         "Calculate minimum percentile ranks across",
+         "the background for each aspect. Use the",
+         "configured weights to combine the three",
+         "ranks into the final mean score."),
         ("make_go_enrichments.py", "flatten_dict_to_tsv",
          "Rank raw scores with minimum ranks for ties.",
          "Divide ranks by the number of accessions.",
@@ -342,7 +342,7 @@ def auxiliary(a):
         ("gene_statistics.py", "get_go_enrichments",
          "In C, use the first row matching each UniProt",
          "accession. Read the three normalised scores.",
-         "Average all three, including recorded zeros.",
+         "Use the weighted mean or legacy average.",
          "Missing values leave the mean unavailable."),
     ]
     right = [
@@ -443,20 +443,23 @@ def draw_overview() -> Figure:
                 left += size + 16
 
     group(720, 25, 760, 152, "VASE UI", INK, [
-        ("run_vase_ui.py", "cli.py", "vase_ui/__init__.py"),
+        ("run_vase_ui.py", "cli.py", "params.py", "vase_ui/__init__.py"),
     ])
     group(720, 232, 636, 152, "Input processing", NAVY, [
         ("loader.py", "models.py", "reference_data.py"),
     ])
-    group(195, 198, 348, 216, "GO scoring", VIOLET, [
+    group(195, 152, 348, 300, "Gene scoring", VIOLET, [
         ("make_go_enrichments.py",),
         ("go_validation.py",),
+        ("scoring.py", "humap.py"),
+        ("optimise.py",),
     ])
-    group(1245, 232, 348, 152, "Workflow diagram", NAVY, [
+    group(1245, 232, 348, 202, "Run documentation", NAVY, [
         ("workflow.py",),
+        ("methods.py",),
     ])
     down(ax, 720, 177, 232, NAVY)
-    path(ax, [(340, 101), (195, 101), (195, 196)], VIOLET, dashed=True)
+    path(ax, [(340, 101), (195, 101), (195, 150)], VIOLET, dashed=True)
     path(ax, [(369, 308), (400, 308)], VIOLET, dashed=True)
     path(ax, [(1100, 101), (1245, 101), (1245, 230)], NAVY, dashed=True)
     fork_y = 425

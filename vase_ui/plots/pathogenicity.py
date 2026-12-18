@@ -75,7 +75,7 @@ def frequency_figure(name: str, values: np.ndarray, missing: int) -> Figure | No
 
 
 def score_figures(
-    scores: pd.DataFrame, n_variants: int, completeness: dict[str, float]
+    scores: pd.DataFrame, n_variants: int, completeness: dict[str, float], plot_params=None
 ) -> Iterator[tuple[str, str, Figure | None]]:
     """Yield score distributions and correlations, recording coverage across all variants."""
     for name, series in scores.items():
@@ -85,7 +85,7 @@ def score_figures(
         if name.startswith("gnomAD"):
             yield FREQ, slug, frequency_figure(name, values, n_variants - len(values))
         elif name == "QUAL":
-            yield QC, slug, variant_quality(values)
+            yield QC, slug, variant_quality(values, plot_params)
         else:
             yield PRED, slug, histogram(values, name, "Score")
     yield PRED, "predictor_correlation", correlation(scores)

@@ -74,6 +74,9 @@ def dataframe_to_html_table(df: pd.DataFrame) -> str:
 
 def _mean_go_enrichment(stats: pd.DataFrame) -> float | str:
     """The HTML header averages all three scores, including recorded zeroes."""
+    if "mean_go_enrichment" in stats:
+        value = stats["mean_go_enrichment"].iloc[0]
+        return "No data" if pd.isna(value) or value in ("", "N/A") else round(float(value), 2)
     mean = mean_go_score(*(stats[f"{aspect}_enrichment"].iloc[0] for aspect in "fpc"))
     return "No data" if mean is None else round(mean, 2)
 
@@ -96,6 +99,15 @@ def generate_per_view_header(
         else:
             n_recurrent_undiagnosed = per_gene_undiag_df_line["n_recurrent"].iloc[0]
         mean_go_enrichment = _mean_go_enrichment(per_gene_df_line)
+        humap = ""
+        if "humap_score_norm" in per_gene_df_line:
+            row = per_gene_df_line.iloc[0]
+            label = "No data"
+            if pd.notna(row.humap_score_norm):
+                label = f"{row.humap_score_norm:.3f}" + (" (seed)" if row.humap_is_seed else "")
+            humap = f'''<div class="grid-item" title="Network percentile from 0 to 1. Seeds were used for training.">
+            <span class="stat-number">{label}</span><span class="stat-label">hu.MAP RWR percentile</span>
+            </div>'''
 
         return f"""<div id={sheet_name} class="content-wrapper">
         <!-- Statistics Section -->
@@ -127,6 +139,7 @@ def generate_per_view_header(
         <span class="stat-number">{mean_go_enrichment}</span>
         <span class="stat-label">Mean GO Enrichment Score</span>
         </div>
+        {humap}
     </section>"""
 
     return f"""<div id={sheet_name} class="content-wrapper">

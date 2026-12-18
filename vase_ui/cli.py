@@ -31,11 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Compare carrier HPO profiles from a tab-separated participant_id and hpo_id file",
     )
     parser.add_argument(
-        "--phenotype-permutations", type=int, default=10000, metavar="N",
+        "--phenotype-permutations", type=int, metavar="N",
         help="Matched permutations per testable gene with --phenotype-similarity (default: 10000)",
     )
     parser.add_argument(
-        "--phenotype-seed", type=int, default=0, metavar="N",
+        "--phenotype-seed", type=int, metavar="N",
         help="Nonnegative random seed for matched HPO comparisons (default: 0)",
     )
     parser.add_argument(
@@ -50,10 +50,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--offline", action="store_true",
         help="Use local annotations only and skip UniProt web lookups for unmapped gene symbols",
     )
+    parser.add_argument("--params", metavar="TOML", help="Override settings in data/params.toml")
+    parser.add_argument(
+        "--methods-report", action="store_true",
+        help="Write analysis_manifest.json and methods_report.md in the output directory",
+    )
+    parser.add_argument("--optimise", nargs="?", const="", metavar="GENES",
+                        help="Tune both models on GENES, or tune the models selected by --make_*")
+    parser.add_argument("--make_humap_rwr", metavar="INPUT_TSV",
+                        help="Generate hu.MAP diffusion scores from genes with optional counts or reuse scores")
     parser.add_argument("--go_scores", help="Path to an existing GO enrichment scores TSV file")
     parser.add_argument(
         "--make_go_enrichments", metavar="INPUT_TSV",
-        help="Generate go_enrichment_scores.tsv in the output directory from this gene/proband count TSV",
+        help="Generate GO scores from genes with optional counts or reuse a GO scores TSV",
     )
     parser.add_argument(
         "--ped", help="PED paths in the same order as --input (required for analysis)"
@@ -113,9 +122,10 @@ def validate_args(
     if args.phenotype_similarity and args.no_reports:
         parser.error("--phenotype-similarity requires the per-gene workbook, omit --no-reports")
 
-    if args.phenotype_permutations < 1 or args.phenotype_seed < 0:
+    if ((args.phenotype_permutations is not None and args.phenotype_permutations < 1)
+            or (args.phenotype_seed is not None and args.phenotype_seed < 0)):
         parser.error("--phenotype-permutations must be positive and --phenotype-seed nonnegative")
-    if not args.phenotype_similarity and (args.phenotype_permutations != 10000 or args.phenotype_seed != 0):
+    if not args.phenotype_similarity and (args.phenotype_permutations is not None or args.phenotype_seed is not None):
         parser.error("--phenotype-permutations and --phenotype-seed require --phenotype-similarity")
     if args.gencc is not None and args.no_reports:
         parser.error("--gencc requires the per-gene workbook, omit --no-reports")
@@ -126,11 +136,26 @@ def validate_args(
     if args.go_scores and args.make_go_enrichments:
         parser.error("--go_scores and --make_go_enrichments cannot be used together")
 
+    if args.optimise is not None:
+        if args.go_scores or (args.optimise and (args.make_go_enrichments or args.make_humap_rwr)):
+            parser.error("Use --optimise GENES for both models or --optimise with --make_* gene lists")
+        if not (args.optimise or args.make_go_enrichments or args.make_humap_rwr):
+            parser.error("--optimise requires a gene list or --make_* inputs")
+
     if args.plot_programmatic_workflow and args.input is None and args.ped is None:
         if (args.plots == "all" or args.panel or args.undiagnosed or args.go_scores
-                or args.make_go_enrichments or args.phenotype_similarity or args.gene_hit_rules is not None
+                or args.make_go_enrichments or args.make_humap_rwr or args.optimise is not None
+                or args.phenotype_similarity or args.gene_hit_rules is not None
                 or args.gencc is not None):
             parser.error("analysis options require both --input and --ped")
+        return []
+
+    if (args.input is None and args.ped is None
+            and (args.optimise is not None or args.make_go_enrichments or args.make_humap_rwr)):
+        if args.no_reports and args.optimise is None:
+            parser.error("Score generation without workbooks requires report output")
+        if args.panel or args.undiagnosed or args.phenotype_similarity or args.gene_hit_rules or args.gencc:
+            parser.error("report options require both --input and --ped")
         return []
 
     missing = [flag for flag, value in (("--input", args.input), ("--ped", args.ped)) if value is None]

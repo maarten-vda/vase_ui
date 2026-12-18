@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 from .gene_hit_rules import GeneHitRules
+from .params import DEFAULTS, load_params
 from .phenotypes import PhenotypeProfiles
 
 
@@ -25,9 +26,11 @@ class ReportOptions:
     phenotypes: PhenotypeProfiles | None = None
     offline: bool = False
     gene_hit_rules: GeneHitRules | None = None
-    phenotype_permutations: int = 10000
-    phenotype_seed: int = 0
+    phenotype_permutations: int = DEFAULTS["phenotypes"]["permutations"]
+    phenotype_seed: int = DEFAULTS["phenotypes"]["random_seed"]
     gencc: pd.DataFrame | None = None
+    humap_scores: pd.DataFrame | None = None
+    params: dict = field(default_factory=load_params)
 
 
 @dataclass(slots=True, eq=False)
@@ -40,6 +43,8 @@ class VaseReport:
     families: dict[str, pd.DataFrame]
     options: ReportOptions = field(default_factory=ReportOptions)
     n_input_genes: int | None = None
+    n_input_rows: int = 0
+    n_panel_rows: int = 0
     predictor_means: pd.DataFrame | None = None
     undiagnosed_predictor_means: pd.DataFrame | None = None
     probands: frozenset[str] = field(init=False)

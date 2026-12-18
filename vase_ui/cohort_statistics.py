@@ -60,19 +60,22 @@ def _variant_rows(variant_df: pd.DataFrame) -> Iterator[tuple[str, tuple, dict[s
     required = {*_VARIANT_COLUMNS, "Gene", "merged2"}
     if variant_df.empty or not required.issubset(variant_df.columns):
         return
-    for _, variant in variant_df.iterrows():
-        gene = str(variant["Gene"])
-        if pd.isna(variant["Gene"]) or gene == "":
+    # iterrows() would materialise a mixed-type array of all the CSQ fields.
+    fields = ["Gene", *_VARIANT_COLUMNS, "merged2", "FORMAT", ALT_INDICES]
+    rows = variant_df.reindex(columns=fields)
+    if "FORMAT" not in variant_df:
+        rows["FORMAT"] = "GT"
+    for gene, chrom, pos, ref, alts, raw, layout, annotation in rows.itertuples(index=False, name=None):
+        if pd.isna(gene) or gene == "":
             continue
-        variant_id = tuple(variant[column] for column in _VARIANT_COLUMNS)
+        variant_id = (chrom, pos, ref, alts)
         if any(pd.isna(value) for value in variant_id):
             continue
-        layout = variant.get("FORMAT", "GT")
         calls = {
             str(sample): parse_genotype(value, layout)
-            for sample, value in sample_calls(variant["merged2"]).items()
+            for sample, value in sample_calls(raw).items()
         }
-        yield gene, tuple(map(normalize_variant_component, variant_id)), calls, variant.get(ALT_INDICES)
+        yield str(gene), tuple(map(normalize_variant_component, variant_id)), calls, annotation
 
 
 def _both_parents_reference(parent_ids: _ParentIDs, calls: Mapping[str, Genotype]) -> bool:

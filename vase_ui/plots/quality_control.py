@@ -137,8 +137,8 @@ def plot_read_depths(
         export(fig, f'{output_prefix}_read_depth', pdf)
 
 
-def variant_quality(values: np.ndarray) -> Figure | None:
-    """Bin variant QUAL scores in steps of five, capping only the plotted values."""
+def variant_quality(values: np.ndarray, plot_params=None) -> Figure | None:
+    """Bin variant QUAL scores, capping only the plotted values."""
     values = np.asarray(values, dtype=float)
     values = values[np.isfinite(values) & (values >= 0)]
     if not len(values):
@@ -146,14 +146,17 @@ def variant_quality(values: np.ndarray) -> Figure | None:
 
     from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
-    cap = 10_000
+    from ..params import load_params
+    settings = plot_params or load_params()["plots"]
+    cap = settings["variant_quality_cap"]
+    width = settings["variant_quality_bin_width"]
     capped = np.count_nonzero(values > cap)
     count = '1 variant' if len(values) == 1 else f'{len(values):,} variants'
-    note = f'{count}   ·   Median {np.median(values):,.4g}   ·   Bins of 5'
+    note = f'{count}   ·   Median {np.median(values):,.4g}   ·   Bins of {width}'
     if capped:
         note += f'   ·   {capped:,} above {cap:,} in final bin'
     fig, ax = common.panel('Variant quality', note)
-    counts, edges = np.histogram(np.minimum(values, cap), bins=np.arange(0, cap + 1, 5))
+    counts, edges = np.histogram(np.minimum(values, cap), bins=np.append(np.arange(0, cap, width), cap))
     # A single filled path keeps the 2,000 narrow bins visible in vector exports.
     ax.stairs(counts, edges, fill=True, facecolor=common.TEAL, edgecolor=common.TEAL, lw=.25)
     ax.set(xlim=(0, cap), xlabel='QUAL', ylabel='Variants')

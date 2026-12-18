@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 import sys
 
-MAX_HTML_FILE_SIZE_BYTES = 20_000_000
+from ..params import DEFAULTS
+
+MAX_HTML_FILE_SIZE_BYTES = DEFAULTS["reports"]["max_html_file_size_bytes"]
 
 
 def script_json(value: object) -> str:

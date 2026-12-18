@@ -29,7 +29,7 @@ CANDIDATE_COLUMNS = {
 }
 _PREDICTORS = {"mean_AlphaMissense": "AlphaMissense", "mean_ESM1b": "ESM1b"}
 _TEXT = {"Gene", "uniprot", "full_name", *GENCC_LABELS}
-_BOOLEANS = {"in_panel", *GENCC_FLAGS}
+_BOOLEANS = {"in_panel", "humap_is_seed", *GENCC_FLAGS}
 _SUBSET_FIELDS = {
     "total_n_variants", "n_unique_variants", "n_de_novo_calls", "n_clinvar_pathogenic",
     "n_het_probands", "n_phenotype_pairs", "mean_phenotype_similarity",
@@ -43,7 +43,7 @@ def _column_names(workbooks: Iterable[str]) -> dict[str, str]:
     """Accept summary headers and the shorter aliases on the candidate sheet."""
     names = {
         *_TEXT, *_BOOLEANS, *_PREDICTORS, "gene_length", "f_enrichment",
-        "p_enrichment", "c_enrichment", "mean_go_enrichment", *_SUBSET_FIELDS,
+        "p_enrichment", "c_enrichment", "mean_go_enrichment", "humap_score", "humap_score_norm", *_SUBSET_FIELDS,
     }
     aliases = {name: name for name in names}
     aliases.update({short: source for source, short in CANDIDATE_COLUMNS.items()})

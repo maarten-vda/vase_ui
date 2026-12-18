@@ -42,6 +42,18 @@ class TranscriptTests(unittest.TestCase):
         self.assertTrue(matching_transcripts(self.rows.assign(ALLELE=3), {"P"}).empty)
         self.assertEqual(len(matching_transcripts(self.rows.drop(columns="ALLELE"), {"P"})), 4)
 
+    def test_wide_transcripts_keep_one_intact_row_after_filtering_and_ranking(self):
+        rows = self.rows.iloc[[3, 1, 2]].copy()
+        rows.index = [17, 17, 35]
+        scores = pd.DataFrame({f"CSQ{i}": [i, i + 1, None] for i in range(180)}, index=rows.index)
+        rows = pd.concat([rows, scores], axis=1)
+        rows["Annotated ALT indices"] = ["2", "1", "2"]
+        grouped = loader.group_variants(rows)
+        self.assertEqual(grouped.Feature.tolist(), ["TX2", "TX3"])
+        self.assertEqual(grouped["Annotated ALT indices"].tolist(), ["1,2", "2"])
+        self.assertTrue(grouped.loc[0, scores.columns].isna().all())
+        self.assertEqual(grouped.loc[1, scores.columns].tolist(), list(range(180)))
+
     def test_siblings_carrying_different_alts_match_their_own_genes(self):
         people = {"P", "Q"}
         raw = self.rows.iloc[[0, 3]].assign(Q="30:1/0")

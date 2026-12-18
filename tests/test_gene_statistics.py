@@ -1,5 +1,6 @@
 import ast
 import unittest
+import warnings
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -129,6 +130,7 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["A"]["n_recurrent"], 4)
 
     def test_combined_rows_keep_sample_text_and_count_recurrent_alleles_per_gene(self):
+        original = {family: frame.copy() for family, frame in self.sheets.items()}
         variants, stats, genes, missing = self.summarize(self.sheets)
         self.assertEqual((genes, missing), (3, ""))
         self.assertEqual(variants["Gene"].tolist(), ["B", "A", "A", "B", "C"])
@@ -136,7 +138,8 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(variants.loc[0, "merged_proband_columns"], "<b>P1</b>: 1/1<br>DP 20")
         self.assertNotIn("P1%raw", variants)
         self.assertNotIn("P2", variants)
-        self.assertIn("merged2", self.sheets["F1"])
+        for family, frame in self.sheets.items():
+            pd.testing.assert_frame_equal(frame, original[family])
         self.assertEqual(stats["A"]["total_n_variants"], 2)
         self.assertEqual(stats["A"]["n_recurrent"], 0)
         self.assertEqual(stats["B"]["n_recurrent"], 1)
@@ -147,6 +150,31 @@ class GeneStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["B"]["n_unique_variants"], 1)
         self.assertEqual(stats["B"]["n_unique_alleles"], 1)
         self.assertEqual(stats["C"]["n_clinvar_pathogenic"], 0)
+
+    def test_fragmented_annotations_preserve_sample_order_and_both_cohorts_without_warnings(self):
+        sheets = {}
+        for i, (family, frame) in enumerate(self.sheets.items(), 1):
+            # Alternate dtypes in separately allocated blocks as in wide VEP sheets.
+            fields = [
+                pd.Series([j if j % 2 else f"CSQ{j}"] * len(frame), name=f"VEP_{j}")
+                for j in range(180)
+            ]
+            frame = frame.assign(Dad="Reference", **{"Dad%raw": "0/0:33"})
+            sheets[family] = pd.concat([frame, *fields], axis=1)
+            sheets[family].index = [i] * len(frame)
+        with TemporaryDirectory() as directory, warnings.catch_warnings():
+            warnings.simplefilter("error", pd.errors.PerformanceWarning)
+            variants, stats, subset, _ = generate_per_gene_df(
+                sheets, ["F2"], Path(directory) / "wide.xlsx", summarize=self.summarize,
+            )
+        self.assertEqual(variants.undiagnosed_variant.tolist(), [False] * 3 + [True] * 2)
+        self.assertEqual(stats.n_recurrent.tolist(), [0, 1, 0])
+        self.assertEqual(stats.n_recurrent_undiagnosed.tolist(), [0, 0, 0])
+        self.assertEqual(variants.VEP_178.tolist(), ["CSQ178"] * 5)
+        self.assertEqual(variants.VEP_179.tolist(), [179] * 5)
+        self.assertEqual(subset.merged2.tolist(), variants.merged2.tolist()[-2:])
+        self.assertEqual(ast.literal_eval(subset.merged2.iloc[-1]), {"P2": "0/2:20", "Dad": "0/0:33"})
+        self.assertEqual(subset.merged_proband_columns.iloc[0], "<b>P2</b>: 0/1<br>DP 20 <b>Dad</b>: Reference")
 
     def test_clinvar_counts_distinct_sites_with_exact_pathogenic_labels(self):
         first = family_frame("P1", [("A", pos, "0/1") for pos in range(1, 7)])

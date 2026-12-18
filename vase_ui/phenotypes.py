@@ -13,6 +13,8 @@ import re
 import numpy as np
 import pandas as pd
 
+from .params import DEFAULTS
+
 
 PhenotypeProfiles = dict[str, frozenset[str]]
 EXCEL_MAX_ROWS = 1_048_576
@@ -202,7 +204,8 @@ def _adjust_fdr(summaries: dict[str, dict[str, int | float | None]]) -> None:
 def analyse_phenotypes(
     phenotypes: PhenotypeProfiles, carriers: Mapping[str, Collection[str]],
     dfs: Mapping[str, pd.DataFrame], proband_ids: Collection[str], pedigree: pd.DataFrame | None,
-    *, permutations: int = 10_000, seed: int = 0,
+    *, permutations: int = DEFAULTS["phenotypes"]["permutations"],
+    seed: int = DEFAULTS["phenotypes"]["random_seed"],
 ) -> PhenotypeAnalysis:
     """Compare carrier HPO overlap with matched groups of profiled affected participants."""
     if permutations < 1 or seed < 0:

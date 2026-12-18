@@ -1,4 +1,4 @@
-"""GRCh38 variant density in one-megabase windows."""
+"""GRCh38 variant density in configurable windows."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from ..params import DEFAULTS
 from ..reference_data import GRCH38_LENGTHS, load_centromeres, normalize_chromosome
 from . import common
 
@@ -19,13 +20,13 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
-BIN_BP = 1_000_000
+BIN_BP = DEFAULTS["plots"]["ideogram_bin_bp"]
 
 
-def variant_density(variant_df: pd.DataFrame) -> tuple[dict[str, np.ndarray], int]:
+def variant_density(variant_df: pd.DataFrame, bin_bp=BIN_BP) -> tuple[dict[str, np.ndarray], int]:
     """Bin unique report variants using 1-based, inclusive GRCh38 coordinates."""
     bins = {
-        chrom: np.zeros((length + BIN_BP - 1) // BIN_BP, dtype=int)
+        chrom: np.zeros((length + bin_bp - 1) // bin_bp, dtype=int)
         for chrom, length in GRCH38_LENGTHS.items()
     }
     seen = set()
@@ -55,7 +56,7 @@ def variant_density(variant_df: pd.DataFrame) -> tuple[dict[str, np.ndarray], in
         key = (chrom, position, ref, alts)
         if key not in seen:
             seen.add(key)
-            bins[chrom][(position - 1) // BIN_BP] += 1
+            bins[chrom][(position - 1) // bin_bp] += 1
     skipped = sum(skip_reasons.values())
     if skipped:
         reasons = ', '.join(f'{reason}={count}' for reason, count in skip_reasons.items())
@@ -66,6 +67,7 @@ def variant_density(variant_df: pd.DataFrame) -> tuple[dict[str, np.ndarray], in
 def draw_ideogram(
     bins: dict[str, np.ndarray],
     centromeres: dict[str, tuple[int, int]],
+    bin_bp=BIN_BP,
 ) -> Figure:
     """Draw nuclear variant densities and include mitochondrial counts in the summary."""
     from matplotlib.cm import ScalarMappable
@@ -81,8 +83,8 @@ def draw_ideogram(
     fig = Figure(figsize=common.IDEOGRAM_SIZE, facecolor='white')
     fig.text(.035, .95, 'Genome-wide variant density', fontsize=12, weight='bold')
     summary = f'GRCh38   ·   {total:,} unique variant{"s" if total != 1 else ""}'
-    if bins['MT'][0]:
-        summary += f"   ·   {bins['MT'][0]:,} MT (count only)"
+    if bins['MT'].sum():
+        summary += f"   ·   {bins['MT'].sum():,} MT (count only)"
     fig.text(.035, .91, summary, fontsize=8)
 
     bar_ax = fig.add_axes([.57, .93, .38, .021])
@@ -91,7 +93,7 @@ def draw_ideogram(
                        orientation='horizontal', ticks=ticks)
     bar.outline.set_visible(False)
     bar.ax.tick_params(length=2, pad=2, colors=common.INK)
-    bar.ax.set_title('Unique variants per 1 Mb window', fontsize=8, loc='left', pad=5)
+    bar.ax.set_title(f'Unique variants per {bin_bp / 1e6:g} Mb window', fontsize=8, loc='left', pad=5)
 
     ax = fig.add_axes([.095, .079, .815, .752])
     ax.spines[:].set_visible(False)
@@ -108,11 +110,11 @@ def draw_ideogram(
         ax.text(.49, 1.023, '▼  Centromere', transform=ax.transAxes)
     for y, chrom in enumerate(nuclear):
         counts = bins[chrom]
-        edges = np.arange(len(counts) + 1, dtype=float)
-        edges[-1] = GRCH38_LENGTHS[chrom] / BIN_BP
+        edges = np.arange(len(counts) + 1, dtype=float) * (bin_bp / 1e6)
+        edges[-1] = GRCH38_LENGTHS[chrom] / 1e6
         ax.pcolormesh(edges, [y - .30, y + .30], counts[None, :], cmap=cmap, norm=norm)
         if chrom in centromeres:
-            midpoint = sum(centromeres[chrom]) / (2 * BIN_BP)
+            midpoint = sum(centromeres[chrom]) / 2e6
             ax.plot(midpoint, y - .43, 'v', ms=3.6, mew=0, color=common.INK, clip_on=False)
         n = counts.sum()
         ax.text(1.065, y, f'{n:,}', transform=ax.get_yaxis_transform(),
@@ -125,15 +127,16 @@ def plot_variant_ideogram(
     output_prefix: str | Path,
     pdf: PdfPages | None = None,
     *,
+    bin_bp=BIN_BP,
     export: Callable[[Figure, str, PdfPages | None], None] = common.save_figure,
 ) -> dict[str, int]:
     """Export the density figure when valid sites exist and report plotted and skipped counts."""
-    bins, skipped = variant_density(variant_df)
+    bins, skipped = variant_density(variant_df, bin_bp)
     total = int(sum(values.sum() for values in bins.values()))
     if total:
         import matplotlib as mpl
 
         with mpl.rc_context(common.FIGURE_STYLE):
-            fig = draw_ideogram(bins, load_centromeres())
+            fig = draw_ideogram(bins, load_centromeres(), bin_bp)
             export(fig, f"{output_prefix}_ideogram", pdf)
     return {'plotted': total, 'skipped': skipped}
