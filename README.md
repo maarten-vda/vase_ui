@@ -5,7 +5,7 @@ VASE UI is used to convert Excel variant reports produced by [VASE](https://gith
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports. 
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
 3. The per-gene workbook `<input-stem>_per_gene.xlsx` lists variant counts for each gene, including recurrent, de novo and ClinVar pathogenic variants.
-4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, total and de novo variant counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. De novo counts include variants carried by a proband whose two parents are present in the corresponding family sheet and have reference genotypes. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled variant counts count each variant once per proband; recurrent variant counts include only variants found in more than one proband.
+4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, total and de novo variant counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. De novo counts include variants carried by a proband whose two parents are present in the corresponding family sheet and have reference genotypes. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled counts count each site once per proband. For recurrence, the unit is a carried ALT allele observed in at least two families. The scaled recurrence count sums the number of distinct probands carrying each recurrent allele.
 5. Genome-wide density figure in PDF, SVG and PNG for reports with valid variant coordinates.
 6. Read depth histogram in PDF, SVG and 600 dpi PNG when carrier depths are available.
 
@@ -17,7 +17,8 @@ VASE UI is used to convert Excel variant reports produced by [VASE](https://gith
 | `total_n_variants` | Family worksheet observations after transcript grouping. A site reported in three families contributes three. |
 | `n_unique_variants` | Distinct reported sites for the gene, regardless of the number of families. |
 | `n_families` | Family sheets with at least one affected carrier with a complete alternate genotype. Siblings on the same sheet count once. |
-| `n_unique_alleles` | Distinct chromosome, position, REF and individual ALT combinations actually carried by affected individuals. A complete `1/2` at a two-ALT site contributes two alleles and one site. |
+| `n_recurrent` | Distinct carried alleles present in at least two families for this gene. Each chromosome, position, REF and individual ALT combination counts once, regardless of the number of families or siblings. |
+| `n_unique_alleles` | Distinct chromosome, position, REF and individual ALT combinations actually carried by affected individuals. A complete `1/2` contributes two alleles and one site when both ALTs are annotated for this gene. |
 | `n_het_probands`, `n_hom_probands` | Heterozygous or homozygous alternate calls, once per affected individual and site. These include `0/2`, `2/0`, `1/2`, `2/2` and phased equivalents. |
 | `n_comp_het_probands` | Affected individuals with heterozygous calls at two or more distinct chromosome and position pairs in this gene. Two `0/1` calls at different positions qualify. Splitting alternate alleles at one position cannot qualify. Each individual counts once. The count makes no inference about phase. |
 | `n_de_novo_variants` | Distinct variant sites carried by a proband with fully called reference genotypes for both parents on the family sheet. |
@@ -28,11 +29,14 @@ Sites are identified by chromosome, position, REF and the complete ALT field. Wh
 
 ### Candidate genes
 
-Every `_per_gene.xlsx` includes a second sheet named `Candidate_genes`. The first sheet retains all genes in the report. VASE UI automatically loads [data/default_candidate_genes.rules](data/default_candidate_genes.rules) from the installation directory. These defaults use all families after any panel filtering, even when `--undiagnosed` is provided. They exclude OBSCN, PLEC, NEB, SYNE1, MACF1 and TTN. All other genes appear once if they meet any of the following rules.
+Every `_per_gene.xlsx` includes a second sheet named `Candidate_genes`. The first sheet retains all genes in the report. VASE UI automatically loads [data/default_candidate_genes.rules](data/default_candidate_genes.rules) from the installation directory. The full candidate list uses all families after any panel filtering. With `--undiagnosed`, `Candidate_genes_undiagnosed` applies the same rules independently to the selected family sheets. Variant and family counts, phenotype statistics, comparisons with other selected cohorts and predictor means are recalculated on this subset. The GO scores and reference annotations are shared. When evaluating rules for this sheet, both `n_families` and `n_families_undiagnosed` refer to the selected cohort. An empty selection produces an empty candidate sheet with headers.
 
-| Recurrent sites | Compound heterozygotes + homozygous calls | Additional condition |
+The default rules exclude OBSCN, PLEC, NEB, SYNE1, MACF1 and TTN. All other genes appear once if they meet any of the following rules.
+
+| Recurrent alleles | Compound heterozygotes + homozygous calls | Additional condition |
 | --- | --- | --- |
 | ≥ 2 | ≥ 3 | None |
+| Any | ≥ 10 | None |
 | ≥ 1 | Any | Mean GO > 0.95 |
 | ≥ 1 | ≥ 5 | Mean GO > 0.8 |
 | Any | > 5 | Mean AlphaMissense > 0.9 or mean ESM1b < −15 |
@@ -40,27 +44,31 @@ Every `_per_gene.xlsx` includes a second sheet named `Candidate_genes`. The firs
 | Any | Any | > 3 hemizygotes |
 | ≥ 1 | Any | ≥ 3 distinct de novo sites |
 
-`n_alts` counts distinct carried ALT alleles. `n_de_novos` counts distinct de novo sites. The combined threshold adds `n_comp_hets` (probands) to `n_homs` (proband–site calls). `mean_HPO_overlap` is the mean pairwise Jaccard similarity. Unavailable GO or HPO means are blank.
+`n_alts` counts distinct carried ALT alleles. `n_de_novos` counts distinct de novo sites. The combined threshold adds `n_comp_hets` (probands) to `n_homs` (proband–site calls). The sum can include multiple observations from one person. `n_hemizygotes` counts male haploid or homozygous alternate calls in X-linked genes, also by proband and site. `mean_HPO_overlap` is the mean pairwise Jaccard similarity. Unavailable GO or HPO means are blank.
 
-For the predictor rule, each distinct site contributes once per gene across all families. VASE UI takes the highest AlphaMissense and lowest ESM1b score across transcript annotations at each site, then averages available sites separately for each predictor. Missing scores cannot satisfy a threshold. These two scores are used only for selection.
+For the predictor rule, each distinct site contributes once per gene in the cohort being evaluated. VASE UI takes the highest AlphaMissense and lowest ESM1b score across transcript annotations at each site, then averages available sites separately for each predictor. Missing scores cannot satisfy a threshold. The `candidate_evidence` sheet records one row per gene and cohort matching an inclusion rule, including matches overridden by an exclusion. It lists all matching rule names, the values used to evaluate the rules and the final selection flag. Short aliases in rules appear under their source column names in the evidence table.
+
+The `rule_summary` sheet records the name and expression of each rule for each cohort. `n_passed`, `n_failed` and `n_missing` partition the evaluated genes by the result of the whole expression. For exclusions, a pass means the exclusion condition matched. `n_selected` and `n_excluded` count matching genes that reached the final list or were vetoed after matching an inclusion rule. `n_unique` counts decisions that would change if that rule alone were removed. A gene can match several rules, so counts across rules can overlap.
 
 #### Custom gene hit rules
 
-Copy the default file to keep its exclusions, edit the copy, then pass it with `--gene-hit-rules`. A custom file **replaces all default rules and exclusions** for every input workbook in that run. It affects only the rows on `Candidate_genes`.
+Copy the default file to keep its exclusions, edit the copy, then pass it with `--gene-hit-rules`. A custom file **replaces all default rules and exclusions** for every input workbook in that run. It controls both candidate lists and their evidence and summary sheets. The full gene summary remains available.
 
     cp data/default_candidate_genes.rules my_genes.rules
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
         --output results --gene-hit-rules my_genes.rules
 
-Write one expression per line in a UTF-8 text file. A gene qualifies if any inclusion line matches. Lines starting with `EXCLUDE` override all inclusion lines, regardless of order. Blank lines and comments starting with `#` are ignored. For example, the following file selects genes based on recessive calls and GO scores, or on the proportion of families that are undiagnosed.
+Write one expression per line in a UTF-8 text file. Put an optional unique `[name]` above each expression. Unnamed rules receive a label based on their line number. A gene qualifies if any inclusion line matches. Lines starting with `EXCLUDE` override all inclusion lines, regardless of order. Blank lines and comments starting with `#` are ignored. For example, the following file selects genes based on recessive calls and GO scores, or on the proportion of families that are undiagnosed.
 
 ```text
-# Recessive calls with a high mean GO score
+[Recessive calls with a high mean GO score]
 (n_comp_hets + n_homs > 5) AND (mean_go_enrichment > 0.8)
 
 # Requires --undiagnosed for the subset count
+[Enriched in undiagnosed families]
 (n_families >= 5) AND (n_families_undiagnosed / n_families > 0.8)
 
+[Frequently recurrent genes]
 EXCLUDE Gene IN ("OBSCN", "PLEC", "NEB", "SYNE1", "MACF1", "TTN")
 ```
 
@@ -68,6 +76,22 @@ EXCLUDE Gene IN ("OBSCN", "PLEC", "NEB", "SYNE1", "MACF1", "TTN")
 - Combine conditions with `AND`, `OR`, `NOT` and parentheses. Arithmetic supports `+`, `-`, `*` and `/`. Comparisons support `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `NOT IN`. Quote gene symbols. Gene matching ignores case and surrounding whitespace.
 - Missing optional columns, missing numeric scores and division by zero give an unknown value. Comparisons against these values cannot qualify a gene on their own. Use `IS NULL` or `IS NOT NULL` to check availability explicitly. Recorded zeros are numeric values.
 - VASE UI checks syntax and column names before opening the input workbooks. The file must contain at least one inclusion rule.
+
+### GenCC annotations
+
+Docker downloads the [GenCC submissions TSV](https://thegencc.org/download/action/submissions-export-tsv?format=new) into `/app/data/gencc.tsv` at build time. Analysis uses this local file and requires no GenCC network access. For a local installation, place the same export in `data/gencc.tsv` or supply `--gencc PATH` to use a specific release. Keep the original TSV and its checksum with each analysis.
+
+VASE UI matches `gene_symbol` to the workbook symbol, ignoring case and surrounding whitespace. The summary and candidate sheets keep one row per gene. When the reference is available, they include five fields aggregated over all submissions and diseases for that gene.
+
+- `known_disease_gene` is TRUE for at least one Limited, Supportive, Moderate, Strong or Definitive submission.
+- `known_disease_gene_moderate_or_higher` is TRUE for at least one Moderate, Strong or Definitive submission.
+- `GenCC_diseases` lists distinct `disease_title` values.
+- `GenCC_inheritance` lists distinct `moi_title` values.
+- `GenCC_classification` lists all distinct evidence classifications, including disputed and refuted submissions.
+
+The flags apply across diseases. A disputed or refuted submission remains visible and does not cancel a positive submission. FALSE means the threshold was unmet in this release, including when the symbol was absent. It cannot establish novelty. The combined lists are sorted independently, so their entries cannot be paired by position.
+
+The separate `GenCC` worksheet retains the disease, inheritance mode, evidence level and submitter together for each matching submission, with identifiers, version and date when supplied. Use it to check disagreements between submitters and distinguish different diseases associated with the same gene. No gene is excluded on the basis of GenCC unless a custom rule explicitly requests it. If no local reference is available, GenCC fields are unavailable to rules. An explicit path to an invalid file raises an error.
 
 ### Comparing phenotypes offline
 
@@ -84,9 +108,20 @@ participant_id	hpo_id
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results \
         --phenotype-similarity "$PHENOTYPES_TSV" --offline
 
-For each gene, VASE UI compares every unordered pair of affected carriers with profiles, including siblings. Jaccard similarity divides the number of shared exact HPO IDs by the number of distinct IDs in either profile. The example pair shares one of three terms and scores 1/3. Duplicate annotations do not increase the score. The computation uses only the TSV and needs no ontology or internet connection. The optional `--offline` flag also disables the pre-existing UniProt fallback for unmapped genes during report and GO generation.
+For each gene, VASE UI compares unordered pairs of affected carriers from **different PED families**. This excludes siblings and all other within-family comparisons. Each eligible pair has equal weight. Jaccard similarity divides the number of shared exact HPO IDs by the number of distinct IDs in either profile. If the example participants belong to different families, their score is 1/3. Duplicate annotations do not increase the score. The calculation uses only the TSV and requires no ontology or internet connection. The optional `--offline` flag also disables the UniProt fallback for unmapped genes.
 
-The summary gives `n_phenotype_pairs` and `mean_phenotype_similarity`, with corresponding columns for selected undiagnosed families. Fewer than two profiled carriers leave the mean blank. A measured zero means the compared profiles had no shared terms. The `Phenotype_pairs` worksheet contains individual pair scores and participant IDs. Large outputs continue on numbered worksheets.
+`n_phenotyped_families`, `n_phenotype_pairs` and `mean_phenotype_similarity` describe the observed comparisons. Fewer than two profiled carrier families leave the mean blank. A measured zero means the compared profiles shared no terms. `Phenotype_pairs` contains participant IDs and observed pair scores. `shared_phenotypes` lists HPO IDs present in at least two carrier families, together with counts, denominators and proportions among profiled carrier families and all profiled families. Each family contributes at most once per term. Both detailed worksheets describe the full cohort and continue on numbered sheets if needed.
+
+#### Matched permutation analysis
+
+The null distribution estimates how much phenotype overlap would occur among comparable groups of affected participants in the same cohort. Eligible participants have a nonempty profile, a matching PED family and a sample column on that family's worksheet. Background participants can include carriers. The procedure uses 10,000 permutations and seed 0 by default. Override these using `--phenotype-permutations N` and `--phenotype-seed N`.
+
+1. Group participants by the number of distinct HPO terms, using bins of 1, 2–3, 4–7, 8–15 and so on. Match families by the complete set of these bins, including multiplicities.
+2. Exchange families within each matching group without replacement per draw. Within each sampled family, draw the required number of participants from each bin. This preserves the number of carrier families, profiled family sizes, carrier counts per family and approximate annotation depth.
+3. Recompute the cross-family mean Jaccard similarity in each draw. Genes with identical matching requirements share the same null draws. `expected_HPO_overlap` is the mean of these simulated statistics. `HPO_overlap_difference` is observed minus expected.
+4. For B draws and b simulated means at least as large as the observed mean, `HPO_empirical_p` is the one-sided probability estimate (b + 1) / (B + 1). Ties count towards b. `HPO_FDR` is the Benjamini–Hochberg adjusted p-value across all testable genes before candidate selection. The full and undiagnosed cohorts are evaluated and adjusted separately.
+
+Inferential fields remain blank when there are no cross-family comparisons or when matching permits no alternative set of carriers. These tests measure phenotype convergence conditional on the matched variables. They do not establish causality.
 
 ### Choosing plots and reports
 
@@ -98,7 +133,7 @@ The summary gives `n_phenotype_pairs` and `mean_phenotype_similarity`, with corr
 | `--no-reports` | Genome density and read depth only |
 | `--plots all --no-reports` | Full figure collection only |
 
-All data analyses require a workbook and PED. Plots use the original workbook after optional panel filtering. Full plots can use GO scores and undiagnosed family IDs even with `--no-reports`. Basic plots alone skip these inputs.
+All data analyses require a workbook and PED. Plots use transcript rows after optional panel filtering and checks for mismatched ALT annotations. Full plots can use GO scores and undiagnosed family IDs even with `--no-reports`. Basic plots alone skip these inputs.
 
 To create just the full collection, run
 
@@ -127,7 +162,7 @@ Allele balance uses called ALT depth divided by REF plus called ALT depth for RE
 
 The balance histogram and the depth–balance plot mark equal REF and ALT contributions at 0.5. The SNV substitution figure gives the transition/transversion ratio, which is undefined when no transversions are present. The gnomAD plots separate recorded zeros in a hatched bar alongside the log-scale distribution of positive frequencies. Missing values are counted separately.
 
-The variant quality (QUAL) histogram spans 0–10,000 in bins of 5. Scores above 10,000 enter the final bin and the subtitle reports how many were capped. The median uses the original scores. The recurrence plot uses a logarithmic scale for the number of variants on the vertical axis.
+The variant quality (QUAL) histogram spans 0–10,000 in bins of 5. Scores above 10,000 enter the final bin and the subtitle reports how many were capped. The median uses the original scores. The recurrence histogram shows carrier probands per reported site, including siblings, with a logarithmic scale for the site count. Use `n_recurrent` for the cross-family allele count.
 
 ClinVar labels are matched without regard to case, repeated spaces, underscores or spacing around a slash. Combined labels such as `pathogenic/likely pathogenic` remain a single category.
 
@@ -169,7 +204,7 @@ Use an existing Python 3.10 environment or create one with Conda.
 Install the same dependency versions as the Dockerfile and run the supplied example.
 
     python -m pip install numpy==2.2.6 pandas==2.2.3 requests==2.32.3 \
-        scipy==1.15.1 openpyxl==3.1.5 matplotlib==3.10.0
+        scipy==1.15.1 openpyxl==3.1.5 matplotlib==3.10.0 networkx==3.4.2 tomli==2.2.1
     python run_vase_ui.py --input test_data/tooltip_annotations_vase.xlsx \
         --ped test_data/tooltip_annotations.ped --output results
 
@@ -192,9 +227,11 @@ Add `--plot-programmatic-workflow` to any analysis command to save these files a
     python run_vase_ui.py --input VASE_REPORT[,VASE_REPORT...] --ped PED[,PED...]
         [--output OUTPUT_DIR] [--plots {none,basic,all}] [--no-reports] [--plot-programmatic-workflow]
         [--panel PATH [--panel-filter]] [--undiagnosed UNDIAGNOSED_IDS] [--offline]
-        [--phenotype-similarity PHENOTYPES_TSV] [--gene-hit-rules PATH]
+        [--phenotype-similarity PHENOTYPES_TSV [--phenotype-permutations N] [--phenotype-seed N]]
+        [--gene-hit-rules PATH] [--gencc TSV] [--methods-report]
         [--figure-style {standard,publication,thesis}]
         [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV]
+        [--make_humap_rwr INPUT_TSV] [--params TOML] [--optimise [GENES]]
 
 For multiple reports, list the workbook and PED paths in matching order. Each workbook uses its own pedigree.
 
@@ -202,6 +239,21 @@ For multiple reports, list the workbook and PED paths in matching order. Each wo
         --ped file1.ped,file2.ped,file3.ped --output results
 
 `--output` names a directory that VASE UI creates if needed. Without `--output`, files are written to the current working directory. Each workbook needs a distinct filename stem because the stem forms the prefix for its outputs. Only the per-gene spreadsheets compare input files. For each peer workbook, `shared_gene_<filename>` is TRUE when the gene also appears there, and `n_isec_<filename>` counts identical sites in that gene. A shared gene can have zero identical sites.
+
+### Recording analysis methods
+
+Add `--methods-report` to save a record of the whole invocation, including all workbook and PED pairs.
+
+    python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
+        --undiagnosed families.txt --phenotype-similarity phenotypes.tsv \
+        --methods-report --offline --output results
+
+- `results/methods_report.md` provides a methods draft with the applicable counting conventions, statistical methods, candidate rules and aggregate results for each cohort.
+- `results/analysis_manifest.json` records UTC times, the Git commit when available, a SHA-256 digest of the Python sources, software versions, options, resolved parameter values, input pairings, reference files and output checksums. It distinguishes generated and imported GO and hu.MAP scores. The `parameters` section includes defaults and the final settings after overrides or optimisation. The `models` section identifies which models ran.
+
+VASE UI computes SHA-256 checksums in chunks. This requires additional disk reads, including for large workbooks, references and figures. The inventory covers analysis outputs from the current run and excludes the two documentation files. Without the flag, no manifest or methods draft is generated. Use a separate output directory for each run because subsequent successful runs with the flag replace both files.
+
+Input paths use filenames only. The reports omit participant records and family identifiers. Review filenames, custom rule text and small cohort counts before sharing. Keep the original inputs and reference releases alongside the manifest. Upstream VASE filters, genome build, VEP release and the training methods behind imported scores require separate documentation. Online UniProt responses are not archived.
 
 ### Gene panels
 
@@ -246,7 +298,11 @@ With an Apptainer image named `vase_ui.sif`, invoke `vase_ui` explicitly after t
 		--plots {none,basic,all}	Select figure collection (default basic).
 		--figure-style {standard,publication,thesis}	Select the print layout.
 		--phenotype-similarity PHENOTYPES_TSV	Add exact-term HPO comparisons to the workbook.
-		--gene-hit-rules PATH		Replace the default rules and exclusions for Candidate_genes.
+		--phenotype-permutations N	Number of matched draws per test (default 10000).
+		--phenotype-seed N		Nonnegative seed for HPO permutations (default 0).
+		--gene-hit-rules PATH		Replace the default rules and exclusions for both candidate sheets.
+		--methods-report		Save analysis_manifest.json and methods_report.md once per run.
+		--gencc TSV			Override the local GenCC submissions file.
 		--offline	Disable UniProt web lookups for unmapped symbols.
 		--plot-programmatic-workflow	Write the workflow PDF and script overview once per run.
 		--no-reports			Skip HTML, Excel and TSV reports.
@@ -261,9 +317,10 @@ With an Apptainer image named `vase_ui.sif`, invoke `vase_ui` explicitly after t
 
 		--go_scores GO_TSV		Path to an existing Gene Ontology similarity scores TSV.
 
-		--make_go_enrichments INPUT_TSV	Generate Gene Ontology similarity scores from a TSV
-						of causative genes and proband counts. Requires the GOA
-						and GO files described below. Mutually exclusive with --go_scores.
+		--make_go_enrichments INPUT_TSV	Generate or reuse GO similarity scores.
+		--make_humap_rwr INPUT_TSV	Generate or reuse hu.MAP network scores.
+		--params TOML			Override settings in data/params.toml.
+		--optimise [GENES]		Tune both models on GENES or use the --make_* inputs.
 
 		--undiagnosed UNDIAGNOSED_IDS	Path to TXT file of family IDs with undiagnosed 
 						probands. This enables highlighting in reports 
@@ -274,6 +331,79 @@ With an Apptainer image named `vase_ui.sif`, invoke `vase_ui` explicitly after t
 
 
 ___
+## Gene scoring and parameter files
+
+Both models accept a headerless list of human gene symbols, one per line, or a two-column TSV of symbols and positive integer proband counts. Use a single format throughout the file. The local gene map converts symbols to UniProt accessions. Use `--offline` to disable web lookups for unmapped symbols. A one-column list gives each mapped accession one vote, including when multiple aliases are present. In a two-column list all counts for the same accession are summed. Check for accidental duplicates before running.
+
+    python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --offline \
+        --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
+        --plots all --output results
+
+Omit the workbook and pedigree to generate score files alone. Each model runs once for all workbooks. To reuse scores, pass the resulting files to the same flags. The loader recognises their headers. Saved scores retain the original model's weighting. Keep the validation and term files beside their score file to regenerate the corresponding plots.
+
+    python run_vase_ui.py --input another.xlsx --ped another.ped \
+        --make_go_enrichments results/go_enrichment_scores.tsv \
+        --make_humap_rwr results/humap_scores.tsv --output another_analysis
+
+[The bundled parameter file](data/params.toml) defines the defaults and search grids. Pass a partial file with `--params my_params.toml`. The remaining settings use the defaults. Explicit phenotype flags override their TOML values. Relative paths in a custom `[references]` section resolve beside that file. Use paths visible inside the container for Docker runs.
+
+```toml
+[humap]
+alpha = 0.6
+
+[go]
+aspect_weights = [1, 2, 1]
+
+[reports]
+max_html_file_size_bytes = 50000000
+```
+
+Other sections control phenotype permutations, the random seed, validation cutoffs in percent, ranking plot lengths, ideogram bin size in base pairs and the QUAL histogram. Rule expressions remain in the separate candidate rules file. Runs with custom settings or a generation flag save `analysis_params.toml` when writing reports. This records the invocation settings. Keep the original generation settings with any reused score files. Optimisation writes its selected settings to `optimised_params.toml`.
+
+### hu.MAP random walk with restart
+
+Docker downloads and verifies the [hu.MAP 3.0 complex pairs](https://humap3.proteincomplexes.org/download). For local generation, run
+
+    wget -P data https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob
+
+Each tab-separated record gives two UniProt accessions and their predicted interaction probability. VASE UI loads the headerless release or a labelled file starting with `uniprot1` and `uniprot2`. It keeps edges at or above the configured minimum and retains all original nodes, including newly isolated proteins.
+
+Let A be the undirected weighted adjacency matrix after filtering and D the diagonal matrix of weighted degrees. The restart vector p₀ is proportional to the matched seed counts and sums to one. With restart probability α and degree exponent b, the update is
+
+$$p_{t+1}=(1-\alpha)D^{-b} A D^{b-1} p_t + \alpha p_0.$$
+
+At b = 0.5 this is symmetric normalisation. Varying b balances the degree correction between receiving and sending proteins while keeping the operator similar to the random walk matrix on connected nodes. Isolates receive only the restart contribution. Defaults use α = 0.4, all edges, at most 100 iterations and an L1 change below 0.000001. The scorer returns the newest iterate and reports an error if it fails to converge.
+
+`humap_scores.tsv` contains the accession (`Key`), gene symbol, raw `humap_score`, `humap_score_norm` (minimum rank divided by network size), `humap_is_seed`, normalised seed weight and weighted degree. Raw scores measure diffusion strength. A percentile of 0.95 indicates a rank near the top 5%. The workbook and custom candidate rules expose both scores and the seed flag. The HTML header shows the percentile and identifies seeds. Missing proteins have blank scores. Unreachable proteins have zero raw scores. The original diffusion script's CSV with `uniprot_id,rwr_score,is_seed` is also accepted, with percentiles calculated over its rows.
+
+`humap_scores_validation.tsv` holds out one accession at a time, renormalises the remaining weights and reruns diffusion. The held-out protein remains in the graph. Ranks exclude all training accessions. Unmapped genes and folds with no other seeds are reported separately. With `--plots all`, VASE UI plots top non-seed report genes, held-out ranks and the tie-aware recovery curve when data are available.
+
+### Nested cross-validation and optimisation
+
+Tune both models on a shared training file, or specify one model with a generation flag. Optimisation requires the original genes and their reference data.
+
+    python run_vase_ui.py --optimise genes.tsv --offline --output tuning
+    python run_vase_ui.py --optimise --make_humap_rwr genes.tsv --output tuning_humap
+    python run_vase_ui.py --optimise --make_go_enrichments genes.tsv --output tuning_go
+
+Use one or both generation flags with bare `--optimise` to supply model-specific training lists. Add `--input` and `--ped` to generate reports using the selected settings in the same run. Otherwise use `--params tuning/optimised_params.toml` when generating scores later. The exported file includes resolved reference paths. Update those paths if moving to another environment.
+
+Edit the arrays under `[optimisation.humap]` or `[optimisation.go]` to change the grid. A one-element array fixes that parameter. The hu.MAP search evaluates restart probability, interaction threshold, degree exponent, iteration limit and convergence tolerance. Any trial that fails to converge on an inner fold is excluded. The selected trial must also converge on refit. Iteration limits and tolerances control numerical accuracy, so inspect convergence before interpreting small ranking differences.
+
+For each GO aspect the raw score is
+
+$$S(g) = \frac{\sum_{t \in T_g} C_t / f_t^{\beta}}{|T_g|^{\gamma}}.$$
+
+Here C is the summed training weight for the term, f is its background frequency, β is `frequency_exponent` and γ is `annotation_exponent`. Empty aspects score zero. The model takes the weighted mean of the three percentile ranks using `aspect_weights` in molecular function, biological process and cellular component order. The search includes individual aspects, pairs and unequal combinations. Exponents of one and equal weights recover the original equations below.
+
+Each model partitions distinct matched accessions independently, with five outer and five inner folds by default. The fold count is reduced to the number available. At least three accessions and two training accessions per outer fold are required. All trials use identical inner splits within each outer fold. Inner folds select the highest normalised partial area under the recovery curve over the top 10% of candidates by default. This rewards early recovery, gives each accession equal weight and integrates linearly through tied ranks. The expected value for a random ranking at this limit is 0.05. Exact ties favour the first trial in grid order.
+
+Each outer fold evaluates the selected settings on its untouched accessions. A separate search across the entire training list selects settings for future use. Read `optimisation_summary.tsv` and each model's `outer_validation.tsv` for estimated performance. The model directories also contain `inner_searches.tsv`, the final `parameter_search.tsv` and `unmatched.tsv`. Ordinary leave-one-out plots generated after tuning use the final settings and can be optimistic. Compare coverage and background sizes before comparing models. Small panels can give unstable estimates.
+
+### Interpreting network specificity
+
+The diffusion score measures proximity to the supplied seeds. Degree normalisation adjusts individual edges and restart limits propagation distance. Neither measures how often a given protein would rank highly for unrelated seed lists. A separate specificity experiment could rerun diffusion on random lists matched by seed count, degree and weight distribution. For each candidate, omit draws where it was a seed and compare its observed score to its own background distribution. A high rank under many unrelated lists suggests broad network influence. This alone cannot establish experimental contamination. VASE UI does not apply this additional adjustment or remove ribosomal genes.
+
 ## GO similarity metric
 ### Definition
 The GO similarity metric is designed to identify novel disease genes in related pathways for disorders where multiple genes are causative. The GO similarity metric is defined as follows
@@ -291,7 +421,7 @@ $$\large W_{GO\_term} = \frac{Scaled\ Count(GO\_term)}{Background\ Freq(GO\_term
 
 ### Using GO scores
 
-If you already have a GO similarity TSV, supply it with `--go_scores`.
+If you already have a GO similarity TSV, supply it with `--go_scores` or `--make_go_enrichments`.
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
         --output results --go_scores go_scores.tsv
@@ -321,7 +451,7 @@ To generate only the scores, run the standalone script. Its `--output` argument 
 
 ### GO scores and leave-one-gene-out validation
 
-Both the workbook and HTML now average the three normalised aspect scores, including recorded zeroes. For example, 0, 0.6 and 0.9 give 0.5. Previously the workbook returned 0 whenever any component was zero. Missing accessions or missing components leave the mean unavailable. HTML rounds to two decimal places. Generated aspect scores use the minimum rank in tied groups divided by the number of background accessions, so a raw zero can have a small positive percentile.
+By default the workbook and HTML average the three normalised aspect scores, including recorded zeroes. For example, 0, 0.6 and 0.9 give 0.5. Previously the workbook returned 0 whenever any component was zero. Missing accessions or missing components leave the mean unavailable. HTML rounds to two decimal places. Generated aspect scores use the minimum rank in tied groups divided by the number of background accessions, so a raw zero can have a small positive percentile.
 
 Both generation commands also write `<scores-stem>_terms.tsv` and `<scores-stem>_validation.tsv`. Keep these files together with the corresponding scores when using `--go_scores`. The term table gives proband-weighted counts, with one contribution per input gene per distinct term. The GAF reader retains the first non-comment record and excludes negated (`NOT`) relationships. Regenerate scores to apply these corrections to earlier analyses.
 
@@ -338,14 +468,15 @@ This checks retrieval of previously associated genes within the supplied annotat
 | Task | Modules under `vase_ui/` |
 | --- | --- |
 | Validate flags, pair workbooks and PEDs, choose output prefixes | `cli.py` |
-| Load workbooks, pedigrees, panels, family IDs and GO scores, then group transcript rows | `loader.py` |
+| Load workbooks, pedigrees, panels, family IDs and GO scores, then check ALT assignments and group transcripts | `loader.py`, `transcripts.py` |
 | Keep the run options and each workbook's data together | `models.py` |
+| Record methods, settings, file checksums and aggregate analysis counts | `methods.py` |
 | Parse VCF sample fields and derive allele depths, carrier status and zygosity | `genotypes.py` |
 | Prepare HGVS, gnomAD IDs, SpliceAI values and numeric predictor scores | `annotations.py`, `predictors.py` |
 | Calculate gene and cohort statistics and compare reports | `gene_statistics.py`, `cohort_statistics.py`, `intersections.py` |
 | Validate and apply the default or custom candidate gene rules | `gene_hit_rules.py` |
 | Compare exact HPO profiles and evaluate GO similarity | `phenotypes.py`, `go_validation.py` |
-| Load and cache reference annotations and chromosome data | `reference_data.py` |
+| Load reference annotations, chromosome data and GenCC submissions | `reference_data.py`, `gencc.py` |
 | Format cells, assemble tables, render templates and split HTML pages | `reports/formatting.py`, `tables.py`, `tooltips.py`, `html.py`, `splitting.py` |
 | Configure and export figures, draw the ideogram and generate the other plots | `plots/common.py`, `ideogram.py`, `quality_control.py`, `pathogenicity.py`, `variant_characteristics.py`, `cohort.py` |
 | Draw discovery figures, add captions and assemble multi-panel layouts | `plots/discovery.py`, `plots/presentation.py` |
@@ -355,12 +486,16 @@ This checks retrieval of previously associated genes within the supplied annotat
 
 1. Each input becomes a `VaseReport` with its own pedigree, probands, family sheets and output prefix. The reports in one invocation share a `ReportOptions` instance containing the requested panel, family IDs and GO scores.
 2. Plots use the worksheets before transcript grouping. Only `--panel-filter` restricts them to panel genes. With `--no-reports`, processing ends here. With `--plots none`, Matplotlib stays unloaded unless you request the workflow PDF.
-3. For reports, each family sheet is grouped by chromosome, position, REF and the complete ALT field. Inheritance models and ClinVar significance annotations are combined across transcripts. Other columns retain the first transcript's value. The annotation step keeps the original recognised sample strings alongside parsed calls.
+3. Reports group family rows by site, gene ID and gene symbol. Each group combines its distinct ClinVar significance and inheritance labels. The other fields come from one representative transcript. Predictor means use all retained annotations before display grouping.
 4. For multiple workbooks, intersections compare distinct sites per gene. The family HTML, per-gene workbook, cohort TSV and per-gene HTML use each workbook's own pedigree. The HTML templates are `data/template_multisample.html` and `data/per_gene_view_template.html`.
 
-The shared parser reads GT, AD, DP and GQ by FORMAT position. Workbook zygosity and phenotype counts use affected sample columns and complete genotypes. HTML sample discovery, de novo counts and cohort TSV calculations still rely on the raw calls recognised by the original GT-first, slash-separated pattern. A phased or non-leading GT can therefore contribute to the workbook zygosity counts without contributing to the TSV. The depth plot also accepts partial genotypes with a known ALT and usable DP.
+**Transcripts and ALT selection.** One VCF record can contain multiple VEP consequences in CSQ. VASE's reporter writes separate rows for matching features and segregating alleles. A site can therefore appear under two overlapping genes in an XLSX file. Both HTML views keep one row per family, gene and site. Each gene retains its own evidence in the workbook. The cohort site total counts the site once across genes. VASE UI works on those expanded rows. It cannot recover annotations excluded during VASE export. It checks the one-based VASE `ALLELE`, VEP `ALLELE_NUM` or sequence-valued `Allele` against affected GT indices before plotting, scoring or grouping. Clear conflicts are removed. Original ALT order and indices are preserved for AD and GT. When annotation or genotype data cannot resolve the allele, the row is retained.
 
-**Transcript order matters.** For example, if two rows for a single site list transcript A with a synonymous consequence followed by transcript B with a missense consequence, the grouped report displays transcript A and its synonymous consequence. An empty first value can remain empty even when the second row has data. If the same site overlaps two genes, the second symbol can disappear from the grouped workbook and intersections. The merged ClinVar and inheritance labels may originate from either row. The plots use ungrouped rows, so they can represent both annotations.
+For display within a gene and site, a nonempty `MANE_SELECT` accession takes priority, then a VEP `CANONICAL=YES` designation, then worksheet order for ties or missing designations. MANE Select is a jointly agreed RefSeq and Ensembl reference transcript. VEP's canonical transcript designation is separate. To retain the relevant fields, request `--mane --canonical --allele_number` in VEP and keep the matching features in the VASE export. Check the MANE ID, Gencode Transcript ID and CANONICAL columns in the HTML gene and protein table. If neither designation is present, the first row is a display fallback and has no implied canonical status. Transcript choice for display does not establish which transcript is disease relevant.
+
+**Multiallelic recurrence.** For `REF=A` and `ALT=C,G`, a `0/1` carrier has C and a `0/2` carrier has G. Those two calls alone contribute zero recurrent alleles. If a second family carries `0/2` with `ALT=G,C` at the same chromosome, position and REF, C recurs once. A split record with `ALT=C` also matches C. The workbook, gene HTML and cohort TSV use the same allele criterion. Siblings alone cannot establish recurrence. Two different ALT alleles can each recur at a single site. This comparison does not left-align indels or reconcile chromosome aliases. The site totals and between-workbook `n_isec_` columns continue to use the complete ordered ALT field. The compound heterozygote calculation uses distinct chromosome and position pairs to avoid counting two alleles at a single locus.
+
+**Genotype eligibility.** Family, individual and parental identifiers are read as text. PED IDs should be unique per individual in each workbook and zero-padded worksheet headers should be stored as text. Sample discovery uses PED identifiers. GT, AD, DP and GQ are read by FORMAT position, including GT-only, haploid, phased and non-leading GT. Previously, the HTML, de novo and TSV paths recognised only a subset of slash-separated GT-first strings. Workbook and cohort discovery counts now require complete alternate calls. De novo patterns require two distinct parents with complete reference calls. Partial genotypes remain visible and can contribute to depth plots when a called ALT and usable DP are present.
 
 **Missing frequencies and zeroes.** The HTML core and population-frequency tables still replace blank frequency strings with 0.0 for display. A displayed zero may therefore mean that no annotation was supplied. Check the source workbook before interpreting absence in a population. The frequency plots use the original worksheets and distinguish missing values from recorded zeros. The per-gene workbook now fills absent subset counts with zero while leaving unavailable GO and phenotype means blank.
 

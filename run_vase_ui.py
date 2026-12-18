@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import warnings
+from subprocess import CalledProcessError
 
 import pandas as pd
 
@@ -12,9 +13,11 @@ from vase_ui import annotations, cli, loader
 from vase_ui.cohort_statistics import get_report_samples_by_family, write_cohort_stats
 from vase_ui.gene_hit_rules import load_gene_hit_rules
 from vase_ui.gene_statistics import concatenate_dfs, generate_per_gene_df
+from vase_ui.gencc import load_gencc
 from vase_ui.go_validation import companion_paths
 from vase_ui.intersections import IntersectionCounts, get_gene_variant_sets, get_intersection_counts
 from vase_ui.models import ReportOptions, VaseReport
+from vase_ui.params import load_params, write_params
 from vase_ui.phenotypes import load_phenotypes
 from vase_ui.plots import generate_plots
 from vase_ui.predictors import candidate_predictor_means
@@ -22,7 +25,10 @@ from vase_ui.reports import html
 from vase_ui.reports.formatting import format_annotations
 
 
-def _write_report(report: VaseReport, intersection_counts: IntersectionCounts) -> None:
+def _write_report(
+    report: VaseReport, intersection_counts: IntersectionCounts,
+    undiagnosed_intersections: IntersectionCounts | None = None, *, methods=None,
+) -> None:
     """Write all four report files using the same workbook and pedigree."""
     output_file = f"{report.output_prefix}_report.html"
     gene_workbook = f"{report.output_prefix}_per_gene.xlsx"
@@ -35,7 +41,8 @@ def _write_report(report: VaseReport, intersection_counts: IntersectionCounts) -
     ]
     samples = get_report_samples_by_family(report.families, report.pedigree)
     print(f"Generating HTML report for {report.input_path}...")
-    html.generate_html_report(family_sections, output_file, per_gene_html)
+    max_bytes = report.options.params["reports"]["max_html_file_size_bytes"]
+    family_pages = html.generate_html_report(family_sections, output_file, per_gene_html, max_bytes)
     del family_sections
 
     print(f"Generating per-gene statistics spreadsheet for {report.input_path}...")
@@ -45,14 +52,21 @@ def _write_report(report: VaseReport, intersection_counts: IntersectionCounts) -
         male_probands=report.male_probands,
         pedigree=report.pedigree,
         go_enrichments_df=report.options.go_scores,
+        humap_scores=report.options.humap_scores,
         phenotypes=report.options.phenotypes,
+        phenotype_permutations=report.options.phenotype_permutations,
+        phenotype_seed=report.options.phenotype_seed,
         offline=report.options.offline,
     )
     selected = report.options.undiagnosed_ids
+    counts = {}
     variants, genes, _, selected_genes = generate_per_gene_df(
-        report.families, selected or (), gene_workbook, intersection_counts,
+        report.families, selected, gene_workbook, intersection_counts,
         summarize=summarize, gene_panel=report.options.gene_panel,
         predictor_means=report.predictor_means, gene_hit_rules=report.options.gene_hit_rules,
+        undiagnosed_predictor_means=report.undiagnosed_predictor_means,
+        undiagnosed_intersections=undiagnosed_intersections, gencc=report.options.gencc,
+        **({"cohort_counts": counts} if methods else {}),
     )
     write_cohort_stats(report.pedigree, samples, variants, stats_file)
     print(f"Cohort statistics saved to {stats_file}")
@@ -61,21 +75,70 @@ def _write_report(report: VaseReport, intersection_counts: IntersectionCounts) -
     gene_sections = html.generate_gene_sections(
         format_annotations(variants), genes, selected_genes if selected is not None else None
     )
-    html.generate_per_gene_html(gene_sections, per_gene_html, output_file)
+    gene_pages = html.generate_per_gene_html(gene_sections, per_gene_html, output_file, max_bytes)
+    if methods:
+        methods.report(report, counts, len(variants), stats_file, gene_workbook)
+        for base, pages in ((output_file, family_pages), (per_gene_html, gene_pages)):
+            if pages:
+                methods.outputs(base, *pages)
 
 
-def _go_inputs(args, directory):
+def _score_inputs(args, directory, params, methods=None):
     """Read scores once and only use term counts and folds accompanying those scores."""
-    scores = loader.load_go_scores(args.go_scores, args.make_go_enrichments, directory, offline=args.offline)
+    go_path = args.go_scores
+    genes = args.make_go_enrichments
+    if genes and loader.is_score_file(genes, "go"):
+        go_path, genes = genes, None
+    scores = loader.load_go_scores(go_path, genes, directory, offline=args.offline, params_path=args.params)
+    if methods and scores is not None:
+        methods.scores("go", go_path or genes, go_path or Path(directory) / "go_enrichment_scores.tsv",
+                       params, generated=bool(genes))
     terms = validation = None
     if scores is not None and args.plots == "all":
-        path = args.go_scores or Path(directory or ".") / "go_enrichment_scores.tsv"
+        path = go_path or Path(directory or ".") / "go_enrichment_scores.tsv"
         term_file, fold_file = companion_paths(path)
         if term_file.is_file():
             terms = pd.read_csv(term_file, sep="\t")
         if fold_file.is_file():
             validation = pd.read_csv(fold_file, sep="\t")
-    return scores, terms, validation
+    humap = humap_validation = None
+    if args.make_humap_rwr:
+        humap, path = loader.load_humap_scores(args.make_humap_rwr, directory, params, args.offline)
+        if methods:
+            methods.scores("humap", args.make_humap_rwr, path, params,
+                           generated=path != Path(args.make_humap_rwr))
+        fold_file = companion_paths(path)[1]
+        if args.plots == "all" and fold_file.is_file():
+            humap_validation = pd.read_csv(fold_file, sep="\t")
+    return scores, terms, validation, humap, humap_validation
+
+
+def _configure(args, directory, methods=None):
+    params = load_params(args.params)
+    phenotype = params["phenotypes"]
+    if args.phenotype_permutations is not None:
+        phenotype["permutations"] = args.phenotype_permutations
+    if args.phenotype_seed is not None:
+        phenotype["random_seed"] = args.phenotype_seed
+    if args.optimise is not None:
+        from vase_ui.optimise import optimise
+        if args.optimise:
+            args.make_go_enrichments = args.make_humap_rwr = args.optimise
+        inputs = {name: path for name, path in (("go", args.make_go_enrichments),
+                                                ("humap", args.make_humap_rwr)) if path}
+        if any(loader.is_score_file(path, model) for model, path in inputs.items()):
+            raise ValueError("--optimise requires training genes, not saved scores")
+        params = optimise(inputs, params, directory, args.offline)
+        args.params = directory / "optimised_params.toml"
+        if methods:
+            methods.optimisation(inputs, params)
+    if not args.no_reports and args.optimise is None and (args.params or args.make_go_enrichments or args.make_humap_rwr):
+        snapshot = directory / "analysis_params.toml"
+        if not args.params or Path(args.params).resolve() != snapshot.resolve():
+            write_params(snapshot, params)
+            if methods:
+                methods.outputs(snapshot)
+    return params
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -83,29 +146,57 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = cli.build_parser()
     args = parser.parse_args(argv)
     report_paths = cli.validate_args(parser, args)
-    gene_hit_rules = None
+    if not args.methods_report:
+        return _run(parser, args, report_paths, None)
+
+    from vase_ui.methods import MethodsReport
+    try:
+        methods = MethodsReport(args)
+        _run(parser, args, report_paths, methods)
+        methods.write()
+    except OSError as error:
+        parser.error(str(error))
+
+
+def _run(parser, args, report_paths, methods):
+    gene_hit_rules = gencc = None
     if report_paths and not args.no_reports:
         workbooks = [Path(path).name for path, _, _ in report_paths] if len(report_paths) > 1 else []
         try:
             gene_hit_rules = load_gene_hit_rules(args.gene_hit_rules, workbooks=workbooks)
         except (OSError, ValueError) as error:
             parser.error(f"--gene-hit-rules: {error}")
+        try:
+            gencc = load_gencc(args.gencc)
+        except (OSError, ValueError) as error:
+            parser.error(f"--gencc: {error}")
     output_dir = Path(args.output or ".")
     if args.output:
         output_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        params = _configure(args, output_dir, methods)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if methods:
+        methods.configure(params, gene_hit_rules, gencc)
+    if not report_paths and args.optimise is not None:
+        return
 
     if args.plot_programmatic_workflow:
         from vase_ui.plots.workflow import write_workflow_pdf
 
         workflow = output_dir / "vase_workflow.pdf"
         write_workflow_pdf(workflow)
+        if methods:
+            methods.outputs(workflow, *(output_dir / f"vase_workflow_overview.{ext}" for ext in ("pdf", "svg", "png")))
         print(f"Programmatic workflow saved to {workflow}")
         print(f"Script overview saved to {output_dir / 'vase_workflow_overview'} (PDF, SVG, PNG)")
         if not report_paths or (args.no_reports and args.plots == "none"):
             return
 
     panel = loader.read_ids(args.panel) if args.panel else None
-    selected = scores = terms = validation = phenotypes = None
+    selected = scores = terms = validation = phenotypes = humap = humap_validation = None
     if not args.no_reports or args.plots == "all":
         selected = loader.read_ids(args.undiagnosed) if args.undiagnosed else None
         if args.phenotype_similarity:
@@ -113,15 +204,26 @@ def main(argv: Sequence[str] | None = None) -> None:
                 phenotypes = load_phenotypes(args.phenotype_similarity)
             except (ValueError, OSError) as error:
                 parser.error(str(error))
-        if args.no_reports and args.make_go_enrichments:
-            with TemporaryDirectory() as directory:
-                scores, terms, validation = _go_inputs(args, directory)
-        else:
-            scores, terms, validation = _go_inputs(args, args.output)
+        try:
+            if args.no_reports:
+                with TemporaryDirectory() as directory:
+                    inputs = _score_inputs(args, directory, params, methods)
+            else:
+                inputs = _score_inputs(args, output_dir, params, methods)
+            scores, terms, validation, humap, humap_validation = inputs
+        except (OSError, ValueError, CalledProcessError) as error:
+            parser.error(str(error))
+    if not report_paths:
+        return
+    if methods:
+        methods.analysis_inputs(panel, selected, phenotypes)
     options = ReportOptions(
         gene_panel=panel, panel_filter=args.panel_filter, undiagnosed_ids=selected,
         go_scores=scores, phenotypes=phenotypes, offline=args.offline,
-        gene_hit_rules=gene_hit_rules,
+        gene_hit_rules=gene_hit_rules, gencc=gencc,
+        params=params, humap_scores=humap,
+        phenotype_permutations=params["phenotypes"]["permutations"],
+        phenotype_seed=params["phenotypes"]["random_seed"],
     )
 
     with warnings.catch_warnings():
@@ -132,36 +234,54 @@ def main(argv: Sequence[str] | None = None) -> None:
             report = loader.load_report(input_file, ped_file, output_name, options)
             if report is None:
                 parser.error(f"Could not load input report: {input_file}")
+            if methods:
+                methods.workbook(report, ped_file)
 
             if args.plots != "none":
                 extras = None
                 if args.plots == "all":
                     from vase_ui.plots.discovery import discovery_figures
 
-                    extras = discovery_figures(report, terms, validation)
-                generate_plots(
+                    extras = discovery_figures(report, terms, validation, humap_validation)
+                plots = generate_plots(
                     report.families, report.probands, report.output_prefix, args.plots,
-                    figure_style=args.figure_style, extra_figures=extras,
+                    figure_style=args.figure_style, extra_figures=extras, plot_params=params["plots"],
                 )
+                if methods:
+                    methods.outputs(*plots)
             if args.no_reports:
                 continue
 
             # Retain predictor evidence from all transcripts before grouping for display.
             report.predictor_means = candidate_predictor_means(report.families.values())
+            if selected is not None:
+                report.undiagnosed_predictor_means = candidate_predictor_means(
+                    df for family, df in report.families.items() if family in selected
+                )
+            sample_ids = set(report.pedigree["individual_id"].astype(str))
             for name, df in report.families.items():
                 report.families[name] = annotations.prepare_annotations(
-                    loader.group_variants(df), report.probands
+                    loader.group_variants(df), report.probands, sample_ids=sample_ids,
                 )
             reports.append(report)
 
         sites_by_file = {}
+        subset_sites = {}
         if len(reports) > 1:
             sites_by_file = {r.input_path.name: get_gene_variant_sets(r.families) for r in reports}
+            if selected is not None:
+                subset_sites = {
+                    r.input_path.name: get_gene_variant_sets(
+                        {family: df for family, df in r.families.items() if family in selected}
+                    ) for r in reports
+                }
         for report in reports:
             name = report.input_path.name
             peers = {key: sites for key, sites in sites_by_file.items() if key != name}
             counts = get_intersection_counts(sites_by_file[name], peers) if peers else {}
-            _write_report(report, counts)
+            subset_peers = {key: sites for key, sites in subset_sites.items() if key != name}
+            subset_counts = get_intersection_counts(subset_sites[name], subset_peers) if subset_peers else {}
+            _write_report(report, counts, subset_counts, methods=methods)
 
 
 if __name__ == "__main__":

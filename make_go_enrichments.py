@@ -1,4 +1,4 @@
-"""Generate GO similarity scores from a headerless gene and proband count TSV."""
+"""Generate GO similarity scores from gene symbols with optional proband counts."""
 
 import argparse
 from collections import Counter
@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from vase_ui.go_validation import ASPECTS, companion_paths, term_counts, validate_genes
-from vase_ui.reference_data import DATA_DIR, load_gene_map, uniprot_from_gene_name
+from vase_ui.go_validation import ASPECTS, GoModel, companion_paths, term_counts
+from vase_ui.params import load_params
+from vase_ui.scoring import Seeds, read_genes
+from vase_ui.reference_data import load_gene_map, uniprot_from_gene_name
 
 
 # The order of the three GO aspects determines the order of the TSV columns.
@@ -135,27 +137,39 @@ def _write_scores(
     annotations: pd.DataFrame,
     labels: Mapping[str, str],
     genes: pd.DataFrame | None = None,
+    settings=None,
 ) -> None:
-    terms = get_go_terms_optimized(annotations)
-    translate_go_terms_optimized(terms, labels)
-    frequencies = get_global_counts(terms)
+    records = get_go_terms_optimized(annotations)
+    translate_go_terms_optimized(records, labels)
     print("Calculating GO term similarity scores...")
-    indexed_counts = [table.drop_duplicates("GO_ID").set_index("GO_ID")["Count"].to_dict()
-                      for table in counts]
-    records = {}
-    for accession, groups in terms.items():
-        record: dict[str, object] = dict(groups)
-        for aspect, table in zip(_ASPECTS, indexed_counts, strict=True):
-            ids = groups[aspect]
-            total = get_go_scaled_count(table, ids, frequencies, aspect)
-            record[f"{aspect}_enrichment"] = total / len(ids) if ids else 0
-        records[accession] = record
+    settings = settings or load_params()["go"]
+    if genes is not None:
+        model = GoModel(records)
+        seeds = Seeds(genes, model.keys, model.missing_status)
+        if not seeds.names:
+            raise ValueError("No training genes have positive GO annotations")
+        raw = model.aspects(seeds.weights, settings)
+        means = model.score(seeds.weights, settings)
+        for i, record in enumerate(records.values()):
+            for aspect in _ASPECTS:
+                record[f"{aspect}_enrichment"] = raw[aspect].iat[i]
+            record["mean_go_enrichment"] = means[i]
+    else:
+        # Legacy Python API for callers supplying only precomputed term counts.
+        frequencies = get_global_counts(records)
+        indexed_counts = [table.drop_duplicates("GO_ID").set_index("GO_ID")["Count"].to_dict()
+                          for table in counts]
+        for record in records.values():
+            for aspect, table in zip(_ASPECTS, indexed_counts, strict=True):
+                ids = record[aspect]
+                total = get_go_scaled_count(table, ids, frequencies, aspect)
+                record[f"{aspect}_enrichment"] = total / len(ids) if ids else 0
     flatten_dict_to_tsv(records, output_filepath)
     print(f"Saved enrichment scores to {output_filepath}")
     if genes is not None:
         terms_path, validation_path = companion_paths(output_filepath)
         term_counts(counts).to_csv(terms_path, sep="\t", index=False)
-        validation = validate_genes(genes, records)
+        validation = model.validate(seeds, settings)
         validation.to_csv(validation_path, sep="\t", index=False)
         n_valid = validation["status"].eq("evaluated").sum()
         print(f"Saved GO term counts to {terms_path} and {n_valid} validation folds to {validation_path}")
@@ -213,25 +227,22 @@ def add_go_to_tsv(
 def main() -> None:
     """Load the GO references once for both weighting and scoring."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", help="Headerless TSV of gene symbols and proband counts")
-    parser.add_argument("--output", help="Path to the GO similarity score TSV")
-    parser.add_argument("--goa", default=str(DATA_DIR / "goa_human.gaf.gz"), help="Compressed GO annotations")
-    parser.add_argument("--go", default=str(DATA_DIR / "go.json"), help="GO ontology JSON")
+    parser.add_argument("--input", required=True, help="Gene symbols with optional tab-separated counts")
+    parser.add_argument("--output", required=True, help="Path to the GO similarity score TSV")
+    parser.add_argument("--params", help="Custom TOML settings")
+    parser.add_argument("--goa", help="Compressed GO annotations")
+    parser.add_argument("--go", help="GO ontology JSON")
     parser.add_argument("--offline", action="store_true", help="Skip remote UniProt lookups")
     args = parser.parse_args()
-
-    genes = pd.read_csv(args.input, sep="\t", header=None, dtype={0: str}, keep_default_na=False)
-    if len(genes.columns) != 2:
-        parser.error("Expected two columns of gene symbols and positive proband counts")
-    genes[1] = pd.to_numeric(genes[1], errors="coerce")
-    if not (genes[1].gt(0) & genes[1].mod(1).eq(0) & genes[0].str.strip().ne("")).all():
-        parser.error("Expected a gene symbol and a positive integer count per row, without a header")
-    genes[0] = genes[0].str.strip()
-    add_uniprot_ids(genes, load_gene_map(), offline=args.offline)
-    annotations = preload_goa(args.goa)
-    labels = preprocess_json(args.go)
-    counts = _count_terms(genes, annotations, labels)
-    _write_scores(counts, args.output, annotations, labels, genes)
+    try:
+        params = load_params(args.params)
+        genes = read_genes(args.input, gene_map=load_gene_map(), offline=args.offline)
+        annotations = preload_goa(args.goa or params["references"]["goa"])
+        labels = preprocess_json(args.go or params["references"]["go"])
+        counts = _count_terms(genes, annotations, labels)
+        _write_scores(counts, args.output, annotations, labels, genes, params["go"])
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
