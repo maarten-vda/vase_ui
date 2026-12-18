@@ -134,7 +134,7 @@ def calculate_cohort_stats(
     heterozygous = defaultdict(set)
     hemizygous = defaultdict(set)
     gene_variant_probands = defaultdict(set)
-    compound_het_variants = defaultdict(set)
+    compound_het_positions = defaultdict(set)
 
     for gene, variant_id, calls in _variant_rows(variant_df):
         for sample_id, genotype, is_de_novo in _proband_carriers(calls, proband_parents):
@@ -148,7 +148,8 @@ def calculate_cohort_stats(
                 homozygous[variant_id].add(sample_id)
             elif zygosity == "Heterozygous":
                 heterozygous[variant_id].add(sample_id)
-                compound_het_variants[(gene, sample_id)].add(variant_id)
+                # Split ALT records at a single locus are one position.
+                compound_het_positions[(gene, sample_id)].add(variant_id[:2])
 
             if hemizygous_if_x_linked(zygosity, male=sample_id in male_proband_ids):
                 if x_genes is None:
@@ -161,7 +162,7 @@ def calculate_cohort_stats(
         gene for (gene, _), ids in gene_variant_probands.items() if len(ids) > 1
     }
     compound_het_probands = {
-        sample for (_, sample), sites in compound_het_variants.items() if len(sites) > 1
+        sample for (_, sample), loci in compound_het_positions.items() if len(loci) > 1
     }
     # The gene denominator includes annotated rows without an eligible proband call.
     genes = set(variant_df["Gene"].dropna().astype(str)) - {""} if "Gene" in variant_df else set()

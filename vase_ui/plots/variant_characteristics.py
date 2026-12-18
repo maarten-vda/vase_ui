@@ -59,9 +59,14 @@ def variant_figures(
     unique_variants = rows.loc[~rows.index.duplicated(), ["ref", "alts"]]
     types, substitutions, lengths = variant_types(unique_variants)
     yield CHAR, "variant_type", categories(types, "Variant types", "Alternate alleles", pie=True)
-    yield CHAR, "substitutions", categories(
-        substitutions, "Single-nucleotide substitutions", "SNV alleles"
-    )
+    figure = categories(substitutions, "Single-nucleotide substitutions", "SNV alleles")
+    if figure is not None:
+        ti, tv = substitutions["Transition"], substitutions["Transversion"]
+        ratio = f"{ti / tv:.2f}" if tv else "undefined"
+        transitions = "1 transition" if ti == 1 else f"{ti:,} transitions"
+        transversions = "1 transversion" if tv == 1 else f"{tv:,} transversions"
+        figure.texts[1].set_text(f"Ti/Tv = {ratio}   ·   {transitions}   ·   {transversions}")
+    yield CHAR, "substitutions", figure
     yield CHAR, "indel_length", histogram(
         lengths, "Indel length", "Length change (bp)", "Alternate alleles"
     )

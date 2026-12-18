@@ -3,88 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-import re
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
-from .common import FREQ, INK, PRED, QC, histogram, panel
+from ..predictors import SCORES, numbers, score_table
+from .common import COLORS, FREQ, GRID_COLOR, INK, PRED, QC, SPINE_COLOR, histogram, panel
 from .quality_control import variant_quality
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
-
-
-SCORES = {
-    "CADD PHRED": ["CADD_PHRED", "CADD_PHRED_score"],
-    "AlphaMissense": ["AlphaMissense_score", "AlphaMissense"],
-    "REVEL": ["REVEL", "REVEL_score"],
-    "SpliceAI": ["SpliceAI_pred_DS_" + k for k in ("AG", "AL", "DG", "DL")],
-    "ESM1b": ["ESM1b_score", "ESM1b"],
-    "VARITY-R": ["VARITY_R_score", "VARITY_R"],
-    "SIFT": ["SIFT", "SIFT_score"],
-    "PolyPhen": ["PolyPhen", "PolyPhen_score", "Polyphen2_HVAR_score"],
-    "LOEUF": ["LOEUF", "oe_lof_upper"],
-    "pLI": ["pLI"],
-    "QUAL": ["qual"],
-    "gnomAD exomes": ["gnomADe_AF", "gnomAD exomes AF"],
-    "gnomAD genomes": ["gnomADg_AF", "gnomAD genomes AF"],
-}
-
-
-def numbers(value: object) -> Iterator[float]:
-    """Yield finite scores from delimited values and labels such as deleterious(0.04)."""
-    for item in re.split("[&,|]", str(value)):
-        if "(" in item:
-            item = item.rsplit("(", 1)[1].rstrip(")")
-        try:
-            number = float(item)
-        except ValueError:
-            continue
-        if np.isfinite(number):
-            yield number
-
-
-def score_table(rows: pd.DataFrame) -> pd.DataFrame:
-    """Reduce transcript scores to one value per variant, identified by row index.
-
-    Use the minimum for SIFT, ESM1b and LOEUF and the maximum for other scores.
-    Raw SpliceAI records are used only when separate delta score columns are absent.
-    """
-    columns = {str(c).lower(): c for c in rows}
-    result = {}
-    for name, aliases in SCORES.items():
-        fields = [columns[c.lower()] for c in aliases if c.lower() in columns]
-        reducer = min if name in ("SIFT", "ESM1b", "LOEUF") else max
-        if fields:
-            values = [
-                reducer((n for cell in row for n in numbers(cell)), default=np.nan)
-                for row in rows[fields].itertuples(index=False, name=None)
-            ]
-        elif name == "SpliceAI" and "SpliceAI" in rows:
-            # Only the four delta scores follow the allele and gene in each record.
-            values = [
-                max(
-                    (
-                        n
-                        for record in str(cell).split(",")
-                        for token in record.split("|")[2:6]
-                        for n in numbers(token)
-                    ),
-                    default=np.nan,
-                )
-                for cell in rows["SpliceAI"]
-            ]
-        else:
-            continue
-        series = pd.Series(values, index=rows.index)
-        if name.startswith("gnomAD"):
-            series = series.where(series.between(0, 1))
-        if series.notna().any():
-            grouped = series.groupby(level=0)
-            result[name] = grouped.min() if reducer is min else grouped.max()
-    return pd.DataFrame(result)
 
 
 def correlation(scores: pd.DataFrame) -> Figure | None:
@@ -115,6 +44,36 @@ def correlation(scores: pd.DataFrame) -> Figure | None:
     return fig
 
 
+def frequency_figure(name: str, values: np.ndarray, missing: int) -> Figure | None:
+    """Place recorded zeroes on their own categorical axis, sharing the histogram's count scale."""
+    from matplotlib.ticker import MaxNLocator
+
+    zeros = np.count_nonzero(values == 0)
+    note = (
+        f"{len(values):,} annotated variants   ·   "
+        f"{zeros:,} zero frequencies   ·   {missing:,} missing"
+    )
+    fig = histogram(values, name, "Allele frequency (log scale)", log=True, note=note)
+    if fig is None:
+        return None
+    positive = fig.axes[0]
+    p = positive.get_position()
+    positive.set_position([.27, p.y0, p.x1 - .27, p.height])
+    positive.set_ylabel("")
+    positive.tick_params(axis="y", left=False, labelleft=False)
+    positive.spines["left"].set_visible(False)
+    zero = fig.add_axes([p.x0, p.y0, .09, p.height], sharey=positive)
+    zero.bar(0, zeros, width=.7, color=COLORS[1], hatch="//", edgecolor="white")
+    zero.set(xlim=(-.6, .6), ylabel="Variants")
+    zero.set_xticks([0], ["Zero"])
+    zero.yaxis.set_major_locator(MaxNLocator(integer=True))
+    zero.spines[["top", "right"]].set_visible(False)
+    zero.spines[["left", "bottom"]].set_color(SPINE_COLOR)
+    zero.set_axisbelow(True)
+    zero.grid(axis="y", color=GRID_COLOR, lw=.6)
+    return fig
+
+
 def score_figures(
     scores: pd.DataFrame, n_variants: int, completeness: dict[str, float]
 ) -> Iterator[tuple[str, str, Figure | None]]:
@@ -124,14 +83,7 @@ def score_figures(
         completeness[name] = 100 * len(values) / n_variants
         slug = name.lower().replace(" ", "_").replace("-", "_")
         if name.startswith("gnomAD"):
-            note = (
-                f"{len(values):,} annotated variants   ·   "
-                f"{np.count_nonzero(values == 0):,} zero frequencies   ·   "
-                f"{n_variants - len(values):,} missing"
-            )
-            yield FREQ, slug, histogram(
-                values, name, "Allele frequency (log scale)", log=True, note=note
-            )
+            yield FREQ, slug, frequency_figure(name, values, n_variants - len(values))
         elif name == "QUAL":
             yield QC, slug, variant_quality(values)
         else:

@@ -169,16 +169,25 @@ def quality_figures(
     yield common.QC, 'genotype_quality', common.histogram(
         qualities, 'Genotype quality', 'GQ', 'Carrier calls'
     )
-    yield common.QC, 'allele_balance', common.histogram(
+    balance = common.histogram(
         balances, 'Allele balance in REF/ALT heterozygotes',
-        'Alternate fraction of ref + called alt reads', 'Carrier calls'
+        'Alternate allele fraction', 'Carrier calls', bins=np.linspace(0, 1, 41),
     )
+    if balance is not None:
+        ax = balance.axes[0]
+        ax.set_xlim(0, 1)
+        ax.axvline(.5, color=common.MEDIAN_COLOR, ls='--', lw=1.2, label='Equal balance')
+    yield common.QC, 'allele_balance', balance
     if paired:
         fig, ax = common.panel('Read depth and allele balance', f'{len(paired):,} REF/ALT heterozygous calls')
         x, y = zip(*paired)
-        mesh = ax.hexbin(x, y, gridsize=38, mincnt=1, bins='log', cmap='viridis',
+        mesh = ax.hexbin(x, y, gridsize=38, mincnt=1, bins='log', vmin=1, cmap='viridis',
                          extent=(0, max(1, max(x)) * 1.03, 0, 1))
         ax.set(xlabel='Read depth (×)', ylabel='Alternate allele fraction', ylim=(-.03, 1.03))
-        if mesh.get_array().max() > 1:
-            fig.colorbar(mesh, ax=ax, label='Calls per hexagon')
+        ax.axhline(.5, color=common.MEDIAN_COLOR, ls='--', lw=1.2, label='Equal balance')
+        peak = int(mesh.get_array().max())
+        if peak > 1:
+            ticks = np.unique(np.geomspace(1, peak, 5).round().astype(int))
+            bar = fig.colorbar(mesh, ax=ax, label='Calls per hexagon', ticks=ticks, format='{x:,.0f}')
+            bar.minorticks_off()
         yield common.QC, 'depth_vs_balance', fig

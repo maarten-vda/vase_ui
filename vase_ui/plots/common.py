@@ -27,9 +27,15 @@ CHAR = 'variant_characteristics'
 PRED = 'pathogenicity'
 FREQ = 'population_frequency'
 COHORT = 'cohort_statistics'
-CATEGORIES = (QC, CHAR, PRED, FREQ, COHORT)
+DISCOVERY = 'gene_discovery'
+CATEGORIES = (QC, CHAR, PRED, FREQ, COHORT, DISCOVERY)
 INK, TEAL = '#203344', '#126b7b'
 COLORS = [TEAL, '#ef963c', '#605298', '#69ae91', '#c44e60', '#587bb6', '#957b52']
+# Keep equivalent pie-chart classes recognisable when their frequency ranks change.
+CLASS_COLORS = {
+    'SNV': TEAL, 'Deletion': '#e69f00', 'Insertion': '#cc79a7', 'Other': '#999999',
+    'Heterozygous': TEAL, 'Homozygous alternate': '#e69f00', 'Haploid alternate': '#cc79a7',
+}
 
 
 DPI = 600
@@ -52,11 +58,11 @@ MEDIAN_COLOR = '#b43716'
 
 def figure_book(root: Path, stem: str) -> PdfPages:
     """Prepare the full collection and return its multipage PDF context manager."""
-    from matplotlib.backends.backend_pdf import PdfPages
+    from .presentation import FigureBook
 
     for subdir in CATEGORIES:
         (root / subdir).mkdir(parents=True, exist_ok=True)
-    return PdfPages(root / f'{stem}_visualisations.pdf')
+    return FigureBook(root / f'{stem}_visualisations.pdf')
 
 
 def save_figure(fig: Figure, prefix: str | Path, pdf: PdfPages | None = None) -> None:
@@ -109,6 +115,7 @@ def histogram(
     unit: str = 'Variants',
     log: bool = False,
     note: str | None = None,
+    bins: np.ndarray | None = None,
 ) -> Figure | None:
     """Plot finite values, preserving the zero-only frequency panel."""
     values = np.asarray(values, dtype=float)
@@ -128,6 +135,8 @@ def histogram(
             return fig
         edges = np.geomspace(10 ** min(-1, np.floor(np.log10(values.min()))), 1, 36)
         ax.set_xscale('log')
+    elif bins is not None:
+        edges = bins
     elif np.all(values == np.floor(values)) and np.ptp(values) <= 60:
         edges = np.arange(values.min(), values.max() + 2) - .5
         if np.ptp(values) <= 10:
@@ -164,7 +173,8 @@ def categories(
         total = sum(values)
         fig, ax = panel(title, f'{total:,} {unit.lower()}', left=.04)
         ax.set_position([.04, .035, .44, .77])
-        wedges, _ = ax.pie(values, colors=COLORS, wedgeprops={'edgecolor': 'white', 'linewidth': 1})
+        colors = [CLASS_COLORS.get(n, COLORS[i % len(COLORS)]) for i, n in enumerate(names)]
+        wedges, _ = ax.pie(values, colors=colors, wedgeprops={'edgecolor': 'white', 'linewidth': 1})
         legend = [f'{n}   {v:,} ({v / total:.1%})' for n, v in zip(names, values)]
         ax.legend(wedges, legend, frameon=False, loc='center left', bbox_to_anchor=(1, .5))
     else:
@@ -172,6 +182,7 @@ def categories(
 
         from matplotlib.ticker import MaxNLocator
 
+        wrap_labels = wrap_labels or any(len(n) > 33 for n in names)
         if wrap_labels:
             # ClinVar terms can share a long prefix. Keep the distinguishing text visible.
             names = [fill(n, width=31) for n in names]
@@ -179,7 +190,6 @@ def categories(
             positions = lines.cumsum() - lines / 2
             line_count = lines.sum()
         else:
-            names = [n if len(n) <= 33 else n[:32] + '…' for n in names]
             positions = range(len(names))
             line_count = len(names)
         fig, ax = panel(title, note, height=max(3, 1.65 + .25 * line_count), left=.405)

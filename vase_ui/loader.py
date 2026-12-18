@@ -83,16 +83,18 @@ def load_go_scores(
     scores_path: str | Path | None,
     enrichment_input: str | Path | None,
     output_directory: str | Path | None = None,
+    *,
+    offline: bool = False,
 ) -> pd.DataFrame | None:
     """Read supplied scores or generate one reusable TSV for all input workbooks."""
     if enrichment_input:
         script = Path(__file__).resolve().parents[1] / "make_go_enrichments.py"
         scores_path = Path(output_directory or ".") / "go_enrichment_scores.tsv"
-        subprocess.run(
-            [sys.executable, str(script), "--input", str(enrichment_input),
-             "--output", str(scores_path)],
-            check=True,
-        )
+        command = [sys.executable, str(script), "--input", str(enrichment_input),
+                   "--output", str(scores_path)]
+        if offline:
+            command.append("--offline")
+        subprocess.run(command, check=True)
     if scores_path:
         return pd.read_csv(scores_path, sep="\t")
     return None
@@ -109,12 +111,16 @@ def load_report(
     families = load_and_process_vase_report(input_path)
     if families is None:
         return None
+    before_panel = None
+    if options.panel_filter:
+        before_panel = len({gene for df in families.values() for gene in df["SYMBOL"].dropna() if gene})
     return VaseReport(
         input_path=Path(input_path),
         output_prefix=Path(output_prefix),
         pedigree=pedigree,
         families=filter_families(families, options.gene_panel) if options.panel_filter else families,
         options=options,
+        n_input_genes=before_panel,
     )
 
 

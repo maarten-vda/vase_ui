@@ -7,6 +7,7 @@ from urllib.parse import quote, quote_plus
 
 import pandas as pd
 
+from ..go_validation import mean_go_score
 from ..reference_data import DATA_DIR
 from .splitting import MAX_HTML_FILE_SIZE_BYTES, generate_html_chunks, script_json
 from .tables import create_annotation_tables
@@ -82,11 +83,8 @@ def is_valid_integer(value: object) -> bool:
 
 def _mean_go_enrichment(stats: pd.DataFrame) -> float | str:
     """The HTML header averages all three scores, including recorded zeroes."""
-    f_score = stats["f_enrichment"].iloc[0]
-    if f_score == "N/A":
-        return "No data"
-    total = f_score + stats["p_enrichment"].iloc[0] + stats["c_enrichment"].iloc[0]
-    return round(total / 3, 2) if total else 0
+    mean = mean_go_score(*(stats[f"{aspect}_enrichment"].iloc[0] for aspect in "fpc"))
+    return "No data" if mean is None else round(mean, 2)
 
 
 def generate_per_view_header(
@@ -352,7 +350,12 @@ def _write_report(
         return None
 
     template = template_path.read_text(encoding="utf-8")
-    other_filename = Path(other_view).name
+    loading_screen = (DATA_DIR / "loading_screen.html").read_text(encoding="utf-8")
+    navigation = (DATA_DIR / "report_navigation.js").read_text(encoding="utf-8")
+    # Inline all assets before measuring the size of each standalone HTML part.
+    template = template.replace("{{LOADING_SCREEN}}", loading_screen.split("<body>")[1].split("</body>")[0])
+    template = template.replace("{{REPORT_NAVIGATION}}", navigation)
+    other_filename = quote(Path(other_view).name, safe="")
     if per_gene:
         section_items = sorted(section_items, key=lambda section: section[0])
 
@@ -370,7 +373,18 @@ def _write_report(
         page = page.replace("{{CURRENT_REPORT_FILE}}", script_json(current_file))
         return page.replace(other_link_key, other_filename)
 
-    return generate_html_chunks(section_items, output, render_html, kind, max_bytes)
+    paths = generate_html_chunks(section_items, output, render_html, kind, max_bytes)
+    if len(paths) > 1:
+        # The companion report may already have been written. Keep its link valid
+        # regardless of which report was split, without retaining both in memory.
+        target = quote(paths[0].name, safe="")
+        Path(output).write_text(
+            '<!doctype html><html lang="en"><meta charset="utf-8"><title>VASE UI</title>'
+            f'<script>location.replace({script_json(target)} + location.search + location.hash)</script>'
+            f'<a href="{escape(target)}">Open report</a></html>',
+            encoding="utf-8",
+        )
+    return paths
 
 
 def generate_html_report(

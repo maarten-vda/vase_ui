@@ -1,6 +1,6 @@
-"""Per-gene counts of distinct variants shared between VASE reports."""
+"""Gene presence and distinct variant overlap between VASE workbooks."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 
 import numpy as np
@@ -45,12 +45,17 @@ def get_intersection_counts(
     current_variants: GeneVariantSets,
     comparison_variants: Mapping[str, GeneVariantSets],
 ) -> IntersectionCounts:
-    """Count shared variants for each current gene in peer filename order."""
+    """Record genes present in both files, including zero shared sites.
+
+    Missing genes have a default count of zero but remain absent from the
+    keys, so the workbook can distinguish them from genes with other alleles.
+    """
     return {
-        filename: {
-            gene: len(variants & peer_variants.get(gene, set()))
+        filename: Counter({
+            gene: len(variants & peer_variants[gene])
             for gene, variants in current_variants.items()
-        }
+            if gene in peer_variants
+        })
         for filename, peer_variants in comparison_variants.items()
     }
 
@@ -58,7 +63,9 @@ def get_intersection_counts(
 def add_intersection_columns(
     per_gene_df: pd.DataFrame, intersection_counts: IntersectionCounts
 ) -> pd.DataFrame:
-    """Append integer counts in place, filling missing genes with zero."""
+    """Append shared-gene flags and the existing integer overlap columns."""
+    for filename, counts_by_gene in intersection_counts.items():
+        per_gene_df[f"shared_gene_{filename}"] = per_gene_df["Gene"].isin(counts_by_gene)
     for filename, counts_by_gene in intersection_counts.items():
         per_gene_df[f"n_isec_{filename}"] = (
             per_gene_df['Gene'].map(counts_by_gene).fillna(0).astype(int)

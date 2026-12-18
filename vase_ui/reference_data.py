@@ -54,15 +54,19 @@ def uniprot_from_gene_name(gene_name: str) -> str:
     return lines[1].split("\t")[0] if len(lines) >= 2 else ""
 
 
-def get_uniprot_from_gene_df(gene_df: pd.DataFrame, gene_symbol: str) -> str | None:
+def get_uniprot_from_gene_df(
+    gene_df: pd.DataFrame, gene_symbol: str, *, offline: bool = False,
+) -> str | None:
     """Try the first SWISSPROT and TREMBL annotations before querying UniProt."""
-    for column in ("SWISSPROT", "TREMBL"):
+    for column in ("SWISSPROT", "UniProt", "TREMBL"):
         if column not in gene_df or gene_df.empty:
             continue
         value = gene_df[column].iloc[0]
         if isinstance(value, str) and value.startswith(("P", "Q", "O", "A")):
             return value.split(".", 1)[0]
 
+    if offline:
+        return None
     try:
         return uniprot_from_gene_name(gene_symbol) or None
     except Exception:

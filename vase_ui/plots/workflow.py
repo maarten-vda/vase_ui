@@ -112,12 +112,12 @@ def control(a):
     header(a, "A", "VASE UI execution order",
            "run_vase_ui.py   main(argv)     •     The Docker entry point invokes the same script.", NAVY)
     node(a, 24, 105, 972, 86, NAVY, "cli.py", "validate_args",
-         "Pair XLSX and PED paths by index. Validate flags and unique output stems before processing.",
+         "Pair XLSX and PED paths. Validate flags, output stems and gene hit rules before loading reports.",
          "With --plot-programmatic-workflow, plots/workflow.py writes this PDF once. With no inputs, stop here.")
     down(a, 510, 191, 214)
     node(a, 24, 214, 972, 104, NAVY, "loader.py", "load_go_scores",
-         "read_ids() loads panel symbols if provided. For reports, also read any undiagnosed family IDs",
-         "and load or generate Gene Ontology scores. With --no-reports, skip both report-only inputs.",
+         "Read panel symbols and optional HPO profiles. For reports or full plots, also read undiagnosed",
+         "family IDs and load or generate Gene Ontology scores and validation data.",
          "main() stores these inputs and the panel filter flag in a shared ReportOptions object from models.py.", jump="D")
     down(a, 510, 318, 341)
     band(a, 24, 341, 972, "for input_file, ped_file, output_name in report_paths", NAVY)
@@ -226,15 +226,15 @@ def plots(a):
          "A call with overlapping models contributes",
          "once to the multiple-model category. The",
          "zygosity plot also counts carrier calls.")
-    node(a, 524, 995, 472, 134, TEAL, "plots/pathogenicity.py", "score_table",
+    node(a, 524, 995, 472, 134, TEAL, "predictors.py", "score_table",
          "Take per-site minima for SIFT, ESM1b and",
          "LOEUF, maxima otherwise. score_figures()",
          "plots scores, QUAL, gnomAD frequencies and",
          "Spearman correlations with ≥3 shared sites.")
     fork(a, 1129, 1164, color=TEAL, join=True)
     node(a, 24, 1164, 972, 85, TEAL, "plots/common.py", "save_figure",
-         "Finish with annotation completeness over distinct sites when available. Skip None figures. Export SVG, PDF",
-         "and 600 dpi PNG individually. In all mode, also append each figure to <stem>_visualisations.pdf.")
+         "Add discovery.py plots for recurrence, filtering and available GO data. Export SVG, PDF and PNG.",
+         "presentation.py supplies legends and multi-panel layouts for the collated PDF.")
     text(a, 24, 1279, "cohort_plots.py re-exports helpers for older imports. The CLI calls the package directly.",
          8.3, MUTED, True, link=ref("cohort_plots.py", "module"))
 
@@ -272,11 +272,11 @@ def reports(a):
          "raw calls and merged_proband_columns from display text. Concatenate frames and group by gene symbol.")
     fork(a, 794, 828, color=VIOLET)
     node(a, 24, 828, 472, 152, VIOLET, "gene_statistics.py", "concatenate_dfs",
-         "Count rows per gene, sites in multiple families,",
-         "distinct pathogenic ClinVar sites and literal",
-         "0/1 and 1/1 calls. reference_data.py caches",
-         "X-linked genes, gene mappings and UniProt",
-         "records. Join GO scores by accession (D).")
+         "Count reported sites, carried alleles, families",
+         "and ClinVar sites. Read complete genotypes",
+         "by FORMAT. Compare HPO terms in pairs of",
+         "carriers with phenotypes.py when supplied.",
+         "Join GO scores by accession (D).")
     node(a, 524, 828, 472, 152, VIOLET, "cohort_statistics.py", "de_novo_counts_by_gene",
          "Match both parents to sheet headers. Require",
          "two fully called reference genotypes and a",
@@ -285,8 +285,8 @@ def reports(a):
          "from de novo proband–site pairs.")
     fork(a, 980, 1013, color=VIOLET, join=True)
     node(a, 24, 1013, 972, 82, VIOLET, "intersections.py", "add_intersection_columns",
-         "Add n_isec_<file> for each peer alongside optional in_panel and _undiagnosed fields. Fill blanks with zero.",
-         "Write <stem>_per_gene.xlsx, mark selected variants and return variant and gene tables for both groups.")
+         "Add shared_gene_<file> and n_isec_<file> per peer alongside optional in_panel and _undiagnosed fields.",
+         "Apply gene_hit_rules.py to Candidate_genes only. Save the summary and any Phenotype_pairs sheets.")
     down(a, 510, 1095, 1118)
     node(a, 24, 1118, 972, 79, VIOLET, "cohort_statistics.py", "write_cohort_stats",
          "3    calculate_cohort_stats() uses PED relationships and merged2. Count sites and proband–site pairs by",
@@ -337,13 +337,13 @@ def auxiliary(a):
         ("make_go_enrichments.py", "flatten_dict_to_tsv",
          "Rank raw scores with minimum ranks for ties.",
          "Divide ranks by the number of accessions.",
-         "Write go_enrichment_scores.tsv. The loader",
-         "reads it once into ReportOptions.go_scores."),
+         "Write scores and term counts. go_validation.py",
+         "rescores with each training gene held out."),
         ("gene_statistics.py", "get_go_enrichments",
          "In C, use the first row matching each UniProt",
          "accession. Read the three normalised scores.",
-         "concatenate_dfs() averages them only if all",
-         "three are nonzero. Otherwise the mean is 0."),
+         "Average all three, including recorded zeros.",
+         "Missing values leave the mean unavailable."),
     ]
     right = [
         ("reports/formatting.py", "format_annotations",
@@ -448,14 +448,15 @@ def draw_overview() -> Figure:
     group(720, 232, 636, 152, "Input processing", NAVY, [
         ("loader.py", "models.py", "reference_data.py"),
     ])
-    group(195, 232, 348, 152, "GO scoring", VIOLET, [
+    group(195, 198, 348, 216, "GO scoring", VIOLET, [
         ("make_go_enrichments.py",),
+        ("go_validation.py",),
     ])
     group(1245, 232, 348, 152, "Workflow diagram", NAVY, [
         ("workflow.py",),
     ])
     down(ax, 720, 177, 232, NAVY)
-    path(ax, [(340, 101), (195, 101), (195, 230)], VIOLET, dashed=True)
+    path(ax, [(340, 101), (195, 101), (195, 196)], VIOLET, dashed=True)
     path(ax, [(369, 308), (400, 308)], VIOLET, dashed=True)
     path(ax, [(1100, 101), (1245, 101), (1245, 230)], NAVY, dashed=True)
     fork_y = 425
@@ -464,24 +465,25 @@ def draw_overview() -> Figure:
         path(ax, [(720, fork_y), (x, fork_y), (x, 464)], color)
 
     group(350, 466, 650, 152, "Plot generation", TEAL, [
-        ("plots/__init__.py", "common.py"),
+        ("plots/__init__.py", "common.py", "presentation.py"),
     ])
     down(ax, 350, 618, 660, TEAL)
     group(350, 660, 650, 466, "Variant and cohort plots", TEAL, [
         ("ideogram.py", "quality_control.py"),
         ("variant_characteristics.py",),
-        ("pathogenicity.py",),
+        ("pathogenicity.py", "discovery.py"),
         ("cohort.py", "cohort_plots.py"),
     ])
     group(1067, 466, 702, 152, "Variant processing", VIOLET, [
-        ("annotations.py", "genotypes.py"),
+        ("annotations.py", "genotypes.py", "predictors.py"),
     ])
-    down(ax, 1067, 618, 660, VIOLET)
-    group(1067, 660, 702, 212, "Gene and cohort analysis", VIOLET, [
-        ("intersections.py",),
+    down(ax, 1067, 618, 636, VIOLET)
+    group(1067, 636, 702, 260, "Gene and cohort analysis", VIOLET, [
+        ("intersections.py", "phenotypes.py"),
         ("gene_statistics.py", "cohort_statistics.py"),
+        ("gene_hit_rules.py",),
     ])
-    down(ax, 1067, 872, 914, RUST)
+    down(ax, 1067, 896, 914, RUST)
     group(1067, 914, 702, 212, "HTML reports", RUST, [
         ("reports/__init__.py", "html.py", "tables.py"),
         ("formatting.py", "tooltips.py", "splitting.py"),

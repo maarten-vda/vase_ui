@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from .gene_hit_rules import GeneHitRules
+from .phenotypes import PhenotypeProfiles
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class ReportOptions:
@@ -19,6 +22,9 @@ class ReportOptions:
     undiagnosed_ids: frozenset[str] | None = None
     go_scores: pd.DataFrame | None = None
     panel_filter: bool = False
+    phenotypes: PhenotypeProfiles | None = None
+    offline: bool = False
+    gene_hit_rules: GeneHitRules | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -30,6 +36,8 @@ class VaseReport:
     pedigree: pd.DataFrame
     families: dict[str, pd.DataFrame]
     options: ReportOptions = field(default_factory=ReportOptions)
+    n_input_genes: int | None = None
+    predictor_means: pd.DataFrame | None = None
     probands: frozenset[str] = field(init=False)
     male_probands: frozenset[str] = field(init=False)
 

@@ -1,8 +1,7 @@
 """VCF sample fields and the genotype conventions used by VASE UI.
 
-FORMAT-aware consumers use the called ALT indices, even for partial calls.
-The historical workbook and cohort summaries instead receive GT-first raw
-strings. Keep their eligibility rules explicit until counts are revalidated.
+Plots may use a called ALT even in a partial call. Discovery counts require
+complete genotypes. The cohort TSV retains its historical GT-first rules.
 """
 
 import ast
@@ -106,12 +105,8 @@ class Genotype:
 
     @property
     def workbook_zygosity(self) -> str | None:
-        """The Excel columns count only literal unphased 0/1 and 1/1."""
-        if self.gt == "0/1":
-            return "Heterozygous"
-        if self.gt == "1/1":
-            return "Homozygous alternate"
-        return None
+        """Classify complete alternate calls without using phase or allele order."""
+        return self.zygosity if self.is_carrier else None
 
     @property
     def is_cohort_carrier(self) -> bool:

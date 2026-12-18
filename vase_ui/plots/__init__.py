@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +20,8 @@ def generate_plots(
     mode: str,
     *,
     export: Callable[[Figure, str | Path, PdfPages | None], None] | None = None,
+    figure_style: str = 'standard',
+    extra_figures: Iterable[tuple[str, str, Figure | None, str]] | None = None,
 ) -> None:
     """Render filtered worksheets before transcript rows are grouped for reports.
 
@@ -40,6 +42,7 @@ def generate_plots(
     import pandas as pd
 
     from .ideogram import plot_variant_ideogram
+    from .presentation import Plot, Presentation
     from .quality_control import carrier_calls, carrier_depths, plot_read_depths
 
     if export is None:
@@ -47,6 +50,18 @@ def generate_plots(
     all_plots = mode == 'all'
     calls = carrier_calls(frames, probands, detailed=all_plots)
     depths, missing = carrier_depths(calls)
+    presentation = Presentation(figure_style, missing)
+
+    def save(plot: Plot, prefix: str | Path, pdf) -> None:
+        Path(f'{prefix}_legend.txt').write_text(plot.legend + '\n', encoding='utf-8')
+        if pdf is not None:
+            pdf.legend = plot.legend
+        export(plot.figure, prefix, pdf)
+
+    def basic_figure(fig: Figure, prefix: str, pdf) -> None:
+        name = 'ideogram' if prefix.endswith('_ideogram') else 'read_depth'
+        save(presentation.prepare(fig, name), prefix, pdf)
+
     print(f"Read depth: {len(depths)} alternate-carrying proband calls with DP, "
           f"{missing} without usable DP")
     variants = pd.concat([df[common.VARIANT] for df in frames.values()], ignore_index=True)
@@ -61,14 +76,17 @@ def generate_plots(
         depth_prefix = location_prefix = output_name
         book = nullcontext()
 
-    with mpl.rc_context(common.FIGURE_STYLE), book as pdf:
-        result = plot_variant_ideogram(variants, location_prefix, pdf, export=export)
+    style = dict(common.FIGURE_STYLE)
+    if figure_style == 'thesis':
+        style['font.size'] = 9
+    with mpl.rc_context(style), book as pdf:
+        result = plot_variant_ideogram(variants, location_prefix, pdf, export=basic_figure)
         duplicates = len(variants) - result['plotted'] - result['skipped']
         print(f"Ideogram: {len(variants)} rows, {result['plotted']} unique variants, "
               f"{duplicates} duplicate rows, {result['skipped']} skipped")
         del variants
         if depths:
-            plot_read_depths(depths, depth_prefix, pdf, export=export)
+            plot_read_depths(depths, depth_prefix, pdf, export=basic_figure)
         else:
             print("No read depth histogram generated for this report.")
 
@@ -77,5 +95,12 @@ def generate_plots(
 
             for folder, name, fig in additional_figures(frames, calls, probands):
                 if fig is not None:
-                    export(fig, root / folder / name, pdf)
+                    save(presentation.prepare(fig, name), root / folder / name, pdf)
+            for folder, name, fig, legend in extra_figures or ():
+                if fig is not None:
+                    (root / folder).mkdir(exist_ok=True)
+                    save(presentation.prepare(fig, name, legend), root / folder / name, pdf)
+            for name, plot in presentation.combined():
+                (root / 'multi_panel').mkdir(exist_ok=True)
+                save(plot, root / 'multi_panel' / name, pdf)
             print(f"Generated {pdf.get_pagecount()} figures in {root}")
