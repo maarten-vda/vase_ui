@@ -1,0 +1,59 @@
+# Override individual settings with --params PATH. Relative reference paths
+# in a custom file are resolved beside that file.
+[references]
+humap = "humap3_complex_pairs_20240929.pairsWprob"
+goa = "goa_human.gaf.gz"
+go = "go.json"
+
+[humap]
+alpha = 0.4
+minimum_interaction_score = 0.0
+degree_exponent = 0.5
+max_iterations = 100
+tolerance = 1e-6
+
+[go]
+frequency_exponent = 1.0
+annotation_exponent = 1.0
+# Molecular function, biological process, cellular component
+aspect_weights = [1, 1, 1]
+
+[phenotypes]
+permutations = 10000
+random_seed = 0
+
+[validation]
+recovery_thresholds = [1, 5, 10]
+
+[reports]
+max_html_file_size_bytes = 20000000
+
+[plots]
+top_genes = 15
+top_held_out_genes = 15
+top_go_terms = 10
+ideogram_bin_bp = 1000000
+variant_quality_cap = 10000
+variant_quality_bin_width = 5
+
+[optimisation]
+outer_folds = 5
+inner_folds = 5
+random_seed = 42
+partial_auc_limit = 0.10
+
+# Candidate grids. Use a one-element list to fix a setting during search.
+[optimisation.humap]
+alpha = [0.4, 0.2, 0.6, 0.8]
+minimum_interaction_score = [0.0, 0.1, 0.5]
+degree_exponent = [0.5, 0.25, 0.75]
+max_iterations = [100, 200]
+tolerance = [1e-6, 1e-8]
+
+[optimisation.go]
+frequency_exponent = [1.0, 0.0, 0.5, 1.25]
+annotation_exponent = [1.0, 0.0, 0.5, 1.25]
+aspect_weights = [
+    [1, 1, 1], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+    [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 2, 1]
+]

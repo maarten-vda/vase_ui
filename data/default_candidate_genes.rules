@@ -1,21 +1,29 @@
-# VASE UI gene hits. Each expression is an alternative way to qualify.
-# EXCLUDE applies to every match. Copy this file and edit the copy to use
-# with --gene-hit-rules PATH.
+# Each [name] labels the next rule. A gene can meet any inclusion rule.
+# EXCLUDE overrides all matches. Edit a copy and use --gene-hit-rules PATH.
 
-# Recurrent variants and recessive inheritance
+[Recurrent alleles with recessive calls]
 (n_recurrent >= 2) AND (n_comp_hets + n_homs >= 3)
 
-# GO enrichment
+[High combined recessive count]
+n_comp_hets + n_homs >= 10
+
+[Recurrence with high GO similarity]
 (n_recurrent >= 1) AND (mean_go_enrichment > 0.95)
+
+[Recurrence with GO similarity and recessive calls]
 (n_recurrent >= 1) AND (mean_go_enrichment > 0.8) AND (n_comp_hets + n_homs >= 5)
 
-# Pathogenicity predictions
+[Recessive calls with predictor support]
 (n_comp_hets + n_homs > 5) AND ((mean_AlphaMissense > 0.9) OR (mean_ESM1b < -15))
 
-# De novo variants and hemizygotes
+[High de novo count]
 n_de_novos > 8
+
+[High hemizygote count]
 n_hemizygotes > 3
+
+[Recurrence with de novo variants]
 (n_recurrent >= 1) AND (n_de_novos >= 3)
 
-# Genes with frequent recurrent mutations
+[Genes with frequent recurrent mutations]
 EXCLUDE Gene IN ("OBSCN", "PLEC", "NEB", "SYNE1", "MACF1", "TTN")
