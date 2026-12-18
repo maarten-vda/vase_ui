@@ -9,21 +9,25 @@ from pathlib import Path
 
 import pandas as pd
 
+from vase_ui.go_validation import ASPECTS, companion_paths, term_counts, validate_genes
 from vase_ui.reference_data import DATA_DIR, load_gene_map, uniprot_from_gene_name
 
 
 # The order of the three GO aspects determines the order of the TSV columns.
-_ASPECTS = ("F", "P", "C")
+_ASPECTS = ASPECTS
 TermGroups = dict[str, list[str]]
 CountTables = tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]
 
 
 def preload_goa(goa_filepath: str | Path) -> pd.DataFrame:
-    """Read the compressed GAF, retaining the historical first-record exclusion."""
+    """Keep positive GO annotations, including the first data record after GAF comments."""
     with gzip.open(goa_filepath, "rt", encoding="utf-8") as file:
-        records = (line.strip().split("\t") for line in file if not line.startswith("!"))
-        next(records, None)
-        return pd.DataFrame(records)
+        records = (line.rstrip("\r\n").split("\t") for line in file if not line.startswith("!"))
+        annotations = pd.DataFrame(row for row in records
+                                   if len(row) >= 9 and "NOT" not in row[3].split("|"))
+    if annotations.empty:
+        raise ValueError("No positive GO annotations found in the GAF file")
+    return annotations
 
 
 def preprocess_json(json_file: str | Path) -> dict[str, str]:
@@ -45,14 +49,12 @@ def flatten_dict_to_tsv(
     nested_dict: Mapping[str, Mapping[str, object]], output_filepath: str | Path
 ) -> None:
     """Write raw scores and percentile ranks, using the minimum rank for ties."""
-    from scipy.stats import rankdata
-
     columns = ["Key", *next(iter(nested_dict.values()))]
     rows = ([accession, *fields.values()] for accession, fields in nested_dict.items())
     df = pd.DataFrame(rows, columns=columns)
     for aspect in _ASPECTS:
         column = f"{aspect}_enrichment"
-        df[f"{column}_norm"] = rankdata(df[column], method="min") / len(df)
+        df[f"{column}_norm"] = df[column].rank(method="min", pct=True)
     df.to_csv(output_filepath, sep="\t", index=False)
 
 
@@ -66,16 +68,18 @@ def get_go_terms(goa_data: pd.DataFrame, uniprot_id: str) -> TermGroups:
 
 
 def translate_go_terms(goa_dict: TermGroups, go_dict: Mapping[str, str]) -> TermGroups:
-    """Attach labels, requiring a known label for every causative gene term."""
+    """Retain GO identifiers even when the ontology release lacks a label."""
     for aspect in _ASPECTS:
-        goa_dict[f"{aspect}_lbl"] = [go_dict[term] for term in goa_dict.get(aspect, ())]
+        goa_dict[f"{aspect}_lbl"] = [go_dict.get(term, "Unknown") for term in goa_dict.get(aspect, ())]
     return goa_dict
 
 
-def add_uniprot_ids(df: pd.DataFrame, gene_dict: Mapping[str, str]) -> pd.DataFrame:
+def add_uniprot_ids(
+    df: pd.DataFrame, gene_dict: Mapping[str, str], *, offline: bool = False,
+) -> pd.DataFrame:
     """Add accessions to the input counts, looking up only unmapped genes."""
     df[2] = [
-        gene_dict[gene] if gene in gene_dict else uniprot_from_gene_name(gene)
+        gene_dict[gene] if gene in gene_dict else ("" if offline else uniprot_from_gene_name(gene))
         for gene in df.iloc[:, 0]
     ]
     return df
@@ -83,13 +87,15 @@ def add_uniprot_ids(df: pd.DataFrame, gene_dict: Mapping[str, str]) -> pd.DataFr
 
 def get_go_terms_optimized(goa_data: pd.DataFrame) -> dict[str, TermGroups]:
     """Group background terms by accession, preserving their first occurrence order."""
-    return {
-        accession: {
-            aspect: group.loc[group.iloc[:, 8] == aspect].iloc[:, 4].unique().tolist()
-            for aspect in _ASPECTS
-        }
-        for accession, group in goa_data.groupby(goa_data.columns[1])
-    }
+    grouped = {}
+    for accession, term, aspect in goa_data.iloc[:, [1, 4, 8]].drop_duplicates().itertuples(
+        index=False, name=None
+    ):
+        if aspect in _ASPECTS:
+            if accession not in grouped:
+                grouped[accession] = {a: [] for a in _ASPECTS}
+            grouped[accession][aspect].append(term)
+    return dict(sorted(grouped.items()))
 
 
 def translate_go_terms_optimized(
@@ -112,18 +118,15 @@ def get_global_counts(uniprot_go_dict: Mapping[str, TermGroups]) -> dict[str, di
 
 
 def get_go_scaled_count(
-    score_df: pd.DataFrame,
+    score_df: pd.DataFrame | Mapping[str, float],
     go_id_list: Sequence[str],
     global_freqs: Mapping[str, Mapping[str, float]],
     go_set: str,
 ) -> float:
     """Sum proband counts divided by background frequency for matching terms."""
-    score = 0
-    for term in go_id_list:
-        rows = score_df[score_df.iloc[:, 0] == term]
-        if not rows.empty:
-            score += rows["Count"].iloc[0] / global_freqs[go_set][term]
-    return score
+    if isinstance(score_df, pd.DataFrame):
+        score_df = score_df.drop_duplicates("GO_ID").set_index("GO_ID")["Count"].to_dict()
+    return sum(score_df[term] / global_freqs[go_set][term] for term in go_id_list if term in score_df)
 
 
 def _write_scores(
@@ -131,21 +134,31 @@ def _write_scores(
     output_filepath: str | Path,
     annotations: pd.DataFrame,
     labels: Mapping[str, str],
+    genes: pd.DataFrame | None = None,
 ) -> None:
     terms = get_go_terms_optimized(annotations)
     translate_go_terms_optimized(terms, labels)
     frequencies = get_global_counts(terms)
     print("Calculating GO term similarity scores...")
+    indexed_counts = [table.drop_duplicates("GO_ID").set_index("GO_ID")["Count"].to_dict()
+                      for table in counts]
     records = {}
     for accession, groups in terms.items():
         record: dict[str, object] = dict(groups)
-        for aspect, table in zip(_ASPECTS, counts, strict=True):
+        for aspect, table in zip(_ASPECTS, indexed_counts, strict=True):
             ids = groups[aspect]
             total = get_go_scaled_count(table, ids, frequencies, aspect)
             record[f"{aspect}_enrichment"] = total / len(ids) if ids else 0
         records[accession] = record
     flatten_dict_to_tsv(records, output_filepath)
     print(f"Saved enrichment scores to {output_filepath}")
+    if genes is not None:
+        terms_path, validation_path = companion_paths(output_filepath)
+        term_counts(counts).to_csv(terms_path, sep="\t", index=False)
+        validation = validate_genes(genes, records)
+        validation.to_csv(validation_path, sep="\t", index=False)
+        n_valid = validation["status"].eq("evaluated").sum()
+        print(f"Saved GO term counts to {terms_path} and {n_valid} validation folds to {validation_path}")
 
 
 def make_enrichment_scores_tsv(
@@ -169,8 +182,9 @@ def _count_terms(
     """Annotate causative genes and weight each distinct term by the proband count."""
     print("Calculating per-GO term weights...")
     counts = {aspect: Counter() for aspect in _ASPECTS}
+    training_rows = annotations[annotations.iloc[:, 1].isin(genes[2])]
     for index, row in genes.iterrows():
-        groups = translate_go_terms(get_go_terms(annotations, row[2]), labels)
+        groups = translate_go_terms(get_go_terms(training_rows, row[2]), labels)
         for column, terms in groups.items():
             genes.at[index, column] = str(terms)
         for aspect in _ASPECTS:
@@ -203,14 +217,21 @@ def main() -> None:
     parser.add_argument("--output", help="Path to the GO similarity score TSV")
     parser.add_argument("--goa", default=str(DATA_DIR / "goa_human.gaf.gz"), help="Compressed GO annotations")
     parser.add_argument("--go", default=str(DATA_DIR / "go.json"), help="GO ontology JSON")
+    parser.add_argument("--offline", action="store_true", help="Skip remote UniProt lookups")
     args = parser.parse_args()
 
-    genes = pd.read_csv(args.input, sep="\t", header=None)
-    add_uniprot_ids(genes, load_gene_map())
+    genes = pd.read_csv(args.input, sep="\t", header=None, dtype={0: str}, keep_default_na=False)
+    if len(genes.columns) != 2:
+        parser.error("Expected two columns of gene symbols and positive proband counts")
+    genes[1] = pd.to_numeric(genes[1], errors="coerce")
+    if not (genes[1].gt(0) & genes[1].mod(1).eq(0) & genes[0].str.strip().ne("")).all():
+        parser.error("Expected a gene symbol and a positive integer count per row, without a header")
+    genes[0] = genes[0].str.strip()
+    add_uniprot_ids(genes, load_gene_map(), offline=args.offline)
     annotations = preload_goa(args.goa)
     labels = preprocess_json(args.go)
     counts = _count_terms(genes, annotations, labels)
-    _write_scores(counts, args.output, annotations, labels)
+    _write_scores(counts, args.output, annotations, labels, genes)
 
 
 if __name__ == "__main__":
