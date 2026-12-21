@@ -48,6 +48,7 @@ class CommandLineTests(unittest.TestCase):
             "--undiagnosed", "--go_scores", "--make_go_enrichments",
             "--plots", "--no-reports", "--plot-programmatic-workflow",
             "--phenotype-similarity", "--figure-style", "--gene-hit-rules",
+            "--phenotype-metric", "--compare-phenotype-metrics", "--diagnoses",
             "--phenotype-permutations", "--phenotype-seed", "--gencc", "--methods-report",
         ):
             self.assertIn(option, result.stdout.split())
@@ -103,7 +104,9 @@ class CommandLineTests(unittest.TestCase):
         # Every application module has a bubble. Qualify the three package initialisers.
         svg = ElementTree.parse(overview.with_suffix(".svg"))
         labels = [t.text for t in svg.findall(".//{*}text") if t.text.endswith(".py")]
-        scripts = [*ROOT.glob("*.py"), *(ROOT / "vase_ui").rglob("*.py")]
+        # setup.py runs at installation time, outside the analysis workflow.
+        scripts = [p for p in ROOT.glob("*.py") if p.name != "setup.py"]
+        scripts.extend((ROOT / "vase_ui").rglob("*.py"))
         self.assertCountEqual(labels, [
             f"{p.parent.name}/{p.name}" if p.name == "__init__.py" else p.name for p in scripts
         ])

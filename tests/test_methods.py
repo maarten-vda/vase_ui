@@ -53,7 +53,9 @@ class MethodsTests(unittest.TestCase):
                           "--undiagnosed", str(selected), "--phenotype-similarity", str(hpo),
                           "--phenotype-seed", "0")
         data = json.loads(self.json.read_text())
-        self.assertEqual(data["parameters"]["phenotypes"], {"random_seed": 0, "permutations": 52})
+        self.assertEqual(data["parameters"]["phenotypes"], {
+            "metric": "jaccard", "random_seed": 0, "permutations": 52,
+        })
         self.assertEqual(data["inputs"]["gene_hit_rules"]["sha256"], sha256(rules.read_bytes()).hexdigest())
         self.assertEqual([r["name"] for r in data["rules"]], ["Carriers", "Veto"])
         self.assertEqual([w["pedigree"]["name"] for w in data["workbooks"]], [ped.name, self.ped.name])

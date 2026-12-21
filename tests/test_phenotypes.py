@@ -116,12 +116,29 @@ class PhenotypeTests(unittest.TestCase):
             lookup = phenotypes._similarities(profiles * size)
             np.testing.assert_allclose(lookup(*pairs), [1 / 3, 0, 1 / 2])
 
+    def test_semantic_lookup_scores_only_unique_unordered_pairs(self):
+        profiles = [frozenset("XY"), frozenset("YZ"), frozenset("Z")]
+        for size in (1, 1000):
+            calls = []
+
+            def score(a, b):
+                calls.append((a, b))
+                return len(a & b) / 2
+
+            lookup = phenotypes._similarities(profiles * size, score)
+            first, second = np.array([0, 1, 2]), np.array([1, 0, 0])
+            for pair in ((first, second), (second, first)):
+                np.testing.assert_allclose(lookup(*pair), [0.5, 0.5, 0])
+            self.assertEqual(len(calls), 2)
+
     def test_ties_count_as_exceedances_when_other_groups_are_available(self):
         profiles = {p: frozenset("XY") for p in "ABCD"}
         sheets = {p: pd.DataFrame(columns=[p]) for p in profiles}
-        summary = phenotypes.analyse_phenotypes(
+        analysis = phenotypes.analyse_phenotypes(
             profiles, {"gene": "ABC"}, sheets, set(profiles), None, permutations=19,
-        ).summaries["gene"]
+        )
+        self.assertIsNone(analysis.z_scores["gene"])
+        summary = analysis.summaries["gene"]
         self.assertEqual(summary["mean_phenotype_similarity"], 1)
         self.assertEqual(summary["HPO_overlap_difference"], 0)
         self.assertEqual(summary["HPO_empirical_p"], 1)

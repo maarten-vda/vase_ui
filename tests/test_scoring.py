@@ -67,6 +67,9 @@ class ScoringTests(unittest.TestCase):
         weighted = read_genes(self.genes, gene_map=mapping, offline=True)
         seeds = Seeds(weighted, self.model.keys, self.model.missing_status)
         np.testing.assert_array_equal(seeds.weights, [35, 1, 0, 0, 0])
+        unscaled = self.model.score(seeds.weights, dict(self.settings, proband_scaling=False))
+        np.testing.assert_allclose(unscaled, self.model.score(np.array([1., 1., 0., 0., 0.]), self.settings))
+        self.assertFalse(np.allclose(unscaled, self.model.score(seeds.weights, self.settings)))
         folds = leave_one_out(self.model, seeds, self.settings, "score").set_index("Gene")
         self.assertEqual(folds.loc["unknown", "status"], "absent from hu.MAP")
         self.assertEqual(folds.loc["X, X2", "n_candidates"], 4)
@@ -86,8 +89,49 @@ class ScoringTests(unittest.TestCase):
         self.assertAlmostEqual(model.aspects(training, settings).F.iloc[0], (3 * 1.5 + 2 * 3) / 2)
         raw = model.aspects(training, dict(settings, frequency_exponent=0, annotation_exponent=0))
         self.assertEqual(raw.F.tolist(), [5., 3., 0.])
+        unscaled = model.aspects(training, dict(settings, frequency_exponent=0, annotation_exponent=0,
+                                                proband_scaling=False))
+        self.assertEqual(unscaled.F.tolist(), [3., 2., 0.])
         only_p = model.score(training, dict(settings, aspect_weights=[0, 1, 0]))
         np.testing.assert_allclose(only_p, [1 / 3, 2 / 3, 2 / 3])
+
+    def test_membership_unknown_and_absent(self):
+        from vase_ui.optimise import gene_coverage
+        panels = {("A", "X"): {"go", "humap"}, ("B", ""): {"go"}, ("C", "Y"): {"humap"}}
+        gene_coverage(self.root, panels, {"X": (0, 2, 1)}, None, {"Y": {"1", "2"}})
+        table = pd.read_csv(self.root / "gene_membership.tsv", sep="\t", dtype=str).set_index("Gene")
+        self.assertEqual(table.loc["A", "GO_BP_terms"], "2")
+        self.assertEqual(table.loc["B", "CORUM"], "Unknown")
+        self.assertEqual(table.loc["C", "GO_CC"], "False")
+        self.assertEqual(table.loc["C", "corum_complex_ids"], "1;2")
+        summary = pd.read_csv(self.root / "gene_coverage.tsv", sep="\t").set_index("resource")
+        self.assertEqual(summary.loc["huMAP", "unknown"], 3)
+        self.assertEqual(summary.loc["GO_BP", "percent_of_total"], 33.33)
+
+    def test_corum_membership(self):
+        from vase_ui.complex_validation import memberships
+        source = self.root / "corum.tsv"
+        source.write_text("complex_id\torganism\tsubunits_uniprot_id\n"
+                          "1\tHuman\tA;B\n2\tHuman\tB;C-2\n3\tMouse\tA;D\n")
+        self.assertEqual(memberships(source), {"A": {"1"}, "B": {"1", "2"}, "C-2": {"2"}})
+        with self.assertRaisesRegex(ValueError, "CORUM TSV"):
+            memberships(self.pairs)
+
+    def test_blocking_and_direct_partner_status(self):
+        from vase_ui import complex_validation as cv
+        memberships = {"A": {"1"}, "B": {"1", "2"}, "C": {"2"}, "D": {"3"}, "E": {"4"}}
+        blocks = cv.panel_blocks("ABCDEF", memberships)
+        self.assertEqual(blocks["A"], blocks["C"])
+        labels = {i: blocks[key] for i, key in enumerate("ABCDE")}
+        rng = np.random.default_rng(42)
+        for train, held in cv.grouped_splits(np.arange(5), 3, rng, labels):
+            self.assertFalse(set(map(labels.get, train)) & set(map(labels.get, held)))
+            for fit, test in cv.grouped_splits(train, 2, rng, labels):
+                self.assertFalse(set(map(labels.get, fit)) & set(map(labels.get, test)))
+        outer = pd.DataFrame(dict(Key=list("ABCDEF"), outer_fold=[1, 1, 2, 2, 1, 2]))
+        cv.annotate(outer, memberships, blocks)
+        self.assertEqual(outer.partner_status.tolist(), ["No partner in training", "Partner in training",
+                         "Partner in training", "No partner in training", "No partner in training", "No membership"])
 
     def test_partial_auc_ties_and_splits(self):
         tied = pd.DataFrame(dict(n_candidates=[8], rank_min=[1], rank_max=[8]))
@@ -166,14 +210,55 @@ class ScoringTests(unittest.TestCase):
         config.update(outer_folds=2, inner_folds=2)
         for name in ("go", "humap"):
             config[name] = {k: [v] for k, v in self.params[name].items()}
+            config[name]["proband_scaling"] = [True, False]
         config["go"]["aspect_weights"] = [[1, 0, 0]]
         write_params(self.config, self.params)
+        corum = self.root / "corum.tsv"
+        corum.write_text("complex_id\torganism\tsubunits_uniprot_id\n" +
+                         "".join(f"{i}\tHuman\t{key};OTHER{i}\n" for i, key in enumerate(accessions)))
         args = ["--offline", "--methods-report", "--input", str(data / "tooltip_annotations_vase.xlsx"),
                 "--ped", str(data / "tooltip_annotations.ped"), "--plots", "none"]
         output = self.root / "first"
         reuse = self.root / "reuse"
         with (patch.object(reference_data, "load_uniprot_db", return_value={}), redirect_stdout(StringIO())):
-            run_vase_ui.main(args + ["--params", str(self.config), "--optimise", str(self.genes),
+            figures = self.root / "figures"
+            run_vase_ui.main(["--offline", "--corum-complexes", str(corum), "--params", str(self.config), "--optimise",
+                              str(self.genes), "--output", str(figures)])
+            self.assertIn("Nested cross-validation", (figures / "methods_report.md").read_text())
+            with patch("vase_ui.optimise.nested_cv", side_effect=AssertionError("Unexpected fitting")):
+                run_vase_ui.main(["--optimise", "--optimise-use-cached", str(figures)])
+            self.assertTrue((figures / "optimisation_figure_guide.md").is_file())
+            coverage = pd.read_csv(figures / "gene_coverage.tsv", sep="\t").set_index("resource")
+            self.assertEqual(coverage.present.to_dict(), {"GO_MF": 4, "GO_BP": 0, "GO_CC": 0,
+                                                          "huMAP": 4, "CORUM": 4})
+            self.assertIn("Causative gene coverage", (figures / "methods_report.md").read_text())
+            cached = figures / "regenerated"
+            for name in ("go", "humap"):
+                for root in (figures, figures / "grouped"):
+                    trials = pd.read_csv(root / name / "parameter_search.tsv", sep="\t")
+                    self.assertEqual(trials.proband_scaling.tolist(), [True, False])
+                    self.assertTrue(load_params(root / "optimised_params.toml")[name]["proband_scaling"])
+                self.assertTrue((cached / "grouped" / name / "stratified_recovery.pdf").is_file())
+                self.assertTrue((cached / name / "stratified_recovery.tsv").is_file())
+            self.assertEqual((cached / "default_vs_optimised.tsv").read_text(),
+                             (figures / "default_vs_optimised.tsv").read_text())
+            for model in ("go", "humap"):
+                stability = pd.read_csv(cached / model / "parameter_stability.tsv", sep="\t")
+                self.assertTrue(stability["Match final"].eq(2).all())
+                changes = pd.read_csv(figures / model / "rank_changes.tsv", sep="\t")
+                self.assertCountEqual(changes.Gene, ["BRCA1", "BRCA2", "RAD51", "PALB2"])
+                self.assertTrue(changes.status.eq("evaluated").all())
+                np.testing.assert_allclose(changes.gain_pp,
+                                           changes.default_rank_percent - changes.optimised_rank_percent)
+                paired = pd.read_csv(figures / model / "paired_performance.tsv", sep="\t")
+                self.assertEqual(paired.n_held.tolist(), [2, 2])
+                if model == "humap":
+                    np.testing.assert_allclose(changes.rank_gain, 0)
+                for ext in ("pdf", "png"):
+                    for stem in ("optimisation", "parameter_sensitivity", "paired_performance", "rank_changes", "parameter_stability"):
+                        self.assertGreater((cached / model / f"{stem}.{ext}").stat().st_size, 1000)
+                        self.assertGreater((figures / model / f"{stem}.{ext}").stat().st_size, 1000)
+            run_vase_ui.main(args + ["--corum-complexes", str(corum), "--params", str(self.config), "--optimise", str(self.genes),
                                      "--output", str(output)])
             go, humap = output / "go_enrichment_scores.tsv", output / "humap_scores.tsv"
             for name in ("go", "humap"):
@@ -194,6 +279,7 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse((reuse / humap.name).exists())
         generated = json.loads((output / "analysis_manifest.json").read_text())
         imported = json.loads((reuse / "analysis_manifest.json").read_text())
+        self.assertEqual(generated["references"]["corum"]["name"], corum.name)
         self.assertEqual(generated["models"], {"go": "generated", "humap": "generated"})
         self.assertEqual(generated["parameters"]["go"]["aspect_weights"], [1, 0, 0])
         self.assertEqual(generated["inputs"]["parameter_overrides"]["name"], self.config.name)
