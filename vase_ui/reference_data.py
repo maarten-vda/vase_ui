@@ -14,7 +14,9 @@ import warnings
 import pandas as pd
 import requests
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = Path(__file__).resolve().parent / "data"
+if not DATA_DIR.is_dir():  # Source checkout
+    DATA_DIR = DATA_DIR.parent.parent / "data"
 
 
 @cache

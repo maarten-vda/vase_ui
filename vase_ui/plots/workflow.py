@@ -413,7 +413,7 @@ def draw(keys: str, cols: int = 1, linked: bool = False) -> Figure:
 def draw_overview() -> Figure:
     """Map all application scripts to their roles, including the compatibility module."""
     # Layout coordinates use two units per typographic point.
-    width, height = 1440, 1152
+    width, height = 1440, 1204
     fig = Figure(figsize=(width / 144, height / 144), facecolor="white")
     ax = fig.add_axes([0, 0, 1, 1], xlim=(0, width), ylim=(height, 0))
     ax.set_axis_off()
@@ -446,20 +446,21 @@ def draw_overview() -> Figure:
         ("run_vase_ui.py", "cli.py", "params.py", "vase_ui/__init__.py"),
     ])
     group(720, 232, 636, 152, "Input processing", NAVY, [
-        ("loader.py", "models.py", "reference_data.py"),
+        ("loader.py", "models.py", "reference_data.py", "aliases.py"),
     ])
-    group(195, 152, 348, 300, "Gene scoring", VIOLET, [
+    group(195, 120, 348, 332, "Gene scoring", VIOLET, [
         ("make_go_enrichments.py",),
         ("go_validation.py",),
         ("scoring.py", "humap.py"),
         ("optimise.py",),
+        ("complex_validation.py",),
     ])
     group(1245, 232, 348, 202, "Run documentation", NAVY, [
         ("workflow.py",),
         ("methods.py",),
     ])
     down(ax, 720, 177, 232, NAVY)
-    path(ax, [(340, 101), (195, 101), (195, 150)], VIOLET, dashed=True)
+    path(ax, [(340, 101), (195, 101), (195, 118)], VIOLET, dashed=True)
     path(ax, [(369, 308), (400, 308)], VIOLET, dashed=True)
     path(ax, [(1100, 101), (1245, 101), (1245, 230)], NAVY, dashed=True)
     fork_y = 425
@@ -471,7 +472,7 @@ def draw_overview() -> Figure:
         ("plots/__init__.py", "common.py", "presentation.py"),
     ])
     down(ax, 350, 618, 660, TEAL)
-    group(350, 660, 650, 466, "Variant and cohort plots", TEAL, [
+    group(350, 660, 650, 518, "Variant and cohort plots", TEAL, [
         ("ideogram.py", "quality_control.py"),
         ("variant_characteristics.py",),
         ("pathogenicity.py", "discovery.py"),
@@ -481,13 +482,14 @@ def draw_overview() -> Figure:
         ("annotations.py", "genotypes.py", "predictors.py"),
     ])
     down(ax, 1067, 618, 636, VIOLET)
-    group(1067, 636, 702, 260, "Gene and cohort analysis", VIOLET, [
+    group(1067, 636, 702, 312, "Gene and cohort analysis", VIOLET, [
         ("intersections.py", "phenotypes.py"),
+        ("hpo_similarity.py", "phenotype_validation.py"),
         ("gene_statistics.py", "cohort_statistics.py"),
         ("gene_hit_rules.py", "gencc.py", "transcripts.py"),
     ])
-    down(ax, 1067, 896, 914, RUST)
-    group(1067, 914, 702, 212, "HTML reports", RUST, [
+    down(ax, 1067, 948, 966, RUST)
+    group(1067, 966, 702, 212, "HTML reports", RUST, [
         ("reports/__init__.py", "html.py", "tables.py"),
         ("formatting.py", "tooltips.py", "splitting.py"),
     ])

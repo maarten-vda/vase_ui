@@ -216,10 +216,10 @@ def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation
                   for row in top.itertuples()]
         fig = _ranked_bars(labels, "Most frequent GO terms in the training genes",
                            "F   Molecular function      P   Biological process      C   Cellular component",
-                           "Summed proband counts")
+                           "Summed training weights")
         yield folder, "go_top_terms", fig, (
-            "Most frequent terms in the GO scoring input. Each gene contributes its proband "
-            "count once per distinct term. A proband may contribute to multiple terms."
+            "Most frequent terms in the GO scoring input. Each accession contributes its training "
+            "weight once per distinct term."
         )
     thresholds = options.params["validation"]["recovery_thresholds"]
     for name, label, folds in [("go", "GO similarity", validation),
@@ -238,4 +238,126 @@ def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation
             f"{label} recovery of {len(evaluated):,} held-out accessions. Each fold contributes equally. "
             "Recovery is averaged over possible orders within ties. "
             "The diagonal gives the expectation under random ranking."
+        )
+
+
+_HPO_LABELS = {
+    "jaccard": "Jaccard", "ancestor_jaccard": "Ancestor Jaccard", "simgic": "simGIC",
+    "resnik_bma": "Resnik", "lin_bma": "Lin", "jiang_bma": "Jiang–Conrath",
+}
+_HPO_COLORS = ("#637381", "#009E73", "#0072B2", "#D55E00", "#A34385", "#AC7600")
+_CASE, _OTHER = "#bd481d", "#447b9e"
+
+
+def _hpo_recovery(data):
+    from matplotlib.ticker import PercentFormatter
+
+    fig, ax = common.panel("Recovery of causal genes",
+                           f"{data[0].profiled:,} profiled diagnoses    ·    Unranked genes count as misses",
+                           height=4.3)
+    ax.set_position([.13, .16, .82, .51])
+    for entry, color, style in zip(data, _HPO_COLORS, ("--", "-.", ":", "-", (0, (5, 2)), (0, (3, 1, 1, 1)))):
+        label = f"{_HPO_LABELS[entry.metric]}   {entry.recovery.mean():.3f}"
+        ax.step(np.arange(1, 101), entry.recovery, where="post", color=color, lw=1.6,
+                linestyle=style, label=label)
+    ax.set(xlabel="Genes reviewed per proband (k)", ylabel="Recall at k", xscale="log",
+           xlim=(1, 100), ylim=(-.02, 1.03))
+    ax.set_xticks([1, 2, 5, 10, 20, 50, 100], labels=["1", "2", "5", "10", "20", "50", "100"])
+    ax.yaxis.set_major_formatter(PercentFormatter(1))
+    ax.grid(axis="y", color=common.GRID_COLOR)
+    ax.legend(ncols=3, fontsize=7.5, loc="lower center", bbox_to_anchor=(.5, 1.02),
+              frameon=False, columnspacing=1.3, title="Normalised recovery AUC through rank 100",
+              title_fontsize=8)
+    return fig
+
+
+def _rank_violin(ax, ranks, x, color):
+    """Smooth on the log-rank scale, retaining single observations and tied groups."""
+    values = np.log10(ranks)
+    if np.ptp(values) > 0:
+        violin = ax.violinplot(values, positions=[x], widths=.36, showextrema=False)
+        violin["bodies"][0].set(facecolor=color, edgecolor=color, alpha=.55)
+    else:
+        ax.scatter(x, values[0], color=color, s=28)
+    ax.plot([x - .08, x + .08], [np.median(values)] * 2, lw=2, color=common.INK)
+
+
+def _hpo_ranks(data):
+    from matplotlib.patches import Patch
+
+    fig, ax = common.panel("Gene ranks within diagnosed probands",
+                           "Lower ranks are better    ·    Counts below each metric show diagnoses with comparators",
+                           height=4.5)
+    ax.set_position([.12, .22, .84, .54])
+    highest = 1
+    labels = []
+    for i, entry in enumerate(data):
+        name = _HPO_LABELS[entry.metric].replace("Ancestor Jaccard", "Ancestor\nJaccard").replace("–", "–\n")
+        labels.append(f"{name}\n{len(entry.causal):,}")
+        if entry.causal:
+            for offset, values, color in ((-.2, entry.causal, _CASE), (.2, np.concatenate(entry.others), _OTHER)):
+                _rank_violin(ax, values, i + offset, color)
+                highest = max(highest, np.max(values))
+    ticks = [m * 10**i for i in range(1 + int(np.log10(highest))) for m in (1, 2, 5)
+             if m * 10**i <= highest]
+    ax.set_xticks(range(len(data)), labels, fontsize=8)
+    ax.set_yticks(np.log10(ticks), [f"{t:,}" for t in ticks])
+    ax.set(xlim=(-.55, len(data) - .45), ylim=(np.log10(highest) + .1, -.1),
+           ylabel="Rank (log scale)")
+    ax.grid(axis="y", color=common.GRID_COLOR)
+    ax.legend(handles=[Patch(color=_CASE, label="Causal gene"), Patch(color=_OTHER, label="Other carried genes")],
+              ncols=2, loc="lower center", bbox_to_anchor=(.5, 1.01), frameon=False, fontsize=8)
+    return fig
+
+
+def _hpo_scatter(data):
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    fig = Figure(figsize=(6.6, 5.6))
+    fig.text(.045, .94, "Phenotype enrichment by carrier count", fontsize=12, weight="bold")
+    axes = fig.subplots(2, 3, sharex=True, sharey=True)
+    fig.subplots_adjust(left=.115, right=.965, bottom=.12, top=.79, hspace=.34, wspace=.14)
+    for ax, entry in zip(axes.flat, data, strict=True):
+        ax.set_title(_HPO_LABELS[entry.metric], fontsize=9, weight="bold")
+        ax.set_axisbelow(True)
+        ax.spines[["right", "top"]].set_visible(False)
+        ax.grid(axis="y", color=common.GRID_COLOR, lw=.6)
+        ax.axhline(0, color=common.SPINE_COLOR, linestyle="--", lw=.8)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+        for case, color in ((False, _OTHER), (True, _CASE)):
+            points = [(n, z) for n, z, known in entry.genes if known == case]
+            if points:
+                ax.scatter(*zip(*points), color=color, s=16 if case else 8,
+                           alpha=.9 if case else .35, linewidths=0, rasterized=len(points) > 3000)
+    fig.text(.53, .035, "Phenotyped carrier families per gene", ha="center", fontsize=9)
+    fig.text(.025, .46, "Similarity Z-score", rotation=90, va="center", fontsize=9)
+    handles = [Line2D([], [], marker="o", ls="", color=color, label=label)
+               for color, label in ((_CASE, "Known causal gene"), (_OTHER, "Other carried genes"))]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, .916), frameon=False, ncols=2, fontsize=8)
+    return fig
+
+
+def phenotype_figures(data):
+    """Export only comparisons supported by the diagnoses in this workbook."""
+    if not data or not data[0].profiled:
+        return
+    yield common.DISCOVERY, "phenotype_recovery", _hpo_recovery(data), (
+        "Causal gene recovery by review budget. Carried genes are ranked by decreasing matched "
+        "permutation Z-score with average ranks for ties. AUC is the mean recall at integer cutoffs "
+        "1 to 100, equally weighted despite the logarithmic display. Unrankable diagnoses count as misses."
+    )
+    if any(d.causal for d in data):
+        yield common.DISCOVERY, "phenotype_ranks", _hpo_ranks(data), (
+            "Within-proband ranks of causal genes and other carried genes with finite Z-scores. "
+            "Only probands with both groups contribute. Each proband–gene pair contributes once. "
+            "Violin widths show density on the log scale. Bars mark medians and dots mark constant groups. "
+            "Other genes are comparators, not confirmed negatives."
+        )
+    if any(d.genes for d in data):
+        yield common.DISCOVERY, "phenotype_enrichment", _hpo_scatter(data), (
+            "Each point represents one gene carried by a diagnosed proband. Orange marks genes causal "
+            "in at least one such carrier. Z-scores measure the difference between observed and expected "
+            "similarity in matched permutation standard deviations. Family counts refer to the full cohort. "
+            "Genes without an estimable Z-score are omitted."
         )

@@ -6,6 +6,7 @@ import math
 import subprocess
 import sys
 
+from vase_ui import aliases as identifiers
 import pandas as pd
 
 from .models import ReportOptions, VaseReport
@@ -40,6 +41,8 @@ def load_and_process_vase_report(file_path: str | Path) -> dict[str, pd.DataFram
             # Excel can store sample column headers as numbers. Match the PED
             # using text without altering zero-padded headers stored as strings.
             frame.columns = frame.columns.map(str)
+            if "SYMBOL" in frame and identifiers.current.get().genes:
+                frame["SYMBOL"] = frame["SYMBOL"].map(identifiers.current.get().gene)
     except Exception as error:
         print(f"Error loading file: {error}")
         return None
@@ -117,6 +120,8 @@ def load_go_scores(
         scores_path = Path(output_directory or ".") / "go_enrichment_scores.tsv"
         command = [sys.executable, str(script), "--input", str(enrichment_input),
                    "--output", str(scores_path)]
+        if identifiers.current.get().path:
+            command.extend(["--aliases", str(identifiers.current.get().path)])
         if offline:
             command.append("--offline")
         if params_path:
@@ -126,6 +131,7 @@ def load_go_scores(
         if not is_score_file(scores_path, "go"):
             raise ValueError("Expected a GO score TSV with a Key column")
         scores = pd.read_csv(scores_path, sep="\t", dtype={"Key": str})
+        identifiers.current.get().normalize_scores(scores)
         fields = [f"{a}_enrichment_norm" for a in "FPC"]
         for field in [*fields, "mean_go_enrichment"]:
             if field in scores:
@@ -155,6 +161,7 @@ def load_humap_scores(source, directory, params, offline):
         scores["humap_score_norm"] = pd.to_numeric(scores.humap_score).rank(method="min", pct=True)
     else:
         scores = pd.read_csv(path, sep="\t", dtype={"Key": str})
+    identifiers.current.get().normalize_scores(scores)
     if scores["Key"].duplicated().any() or scores["Key"].isna().any():
         raise ValueError("Expected unique hu.MAP accessions")
     if not scores["humap_is_seed"].isin([True, False]).all():

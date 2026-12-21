@@ -8,7 +8,7 @@ import pandas as pd
 
 from .gene_hit_rules import GeneHitRules
 from .params import DEFAULTS, load_params
-from .phenotypes import PhenotypeProfiles
+from .phenotypes import PhenotypeAnalysis, PhenotypeProfiles
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -31,6 +31,7 @@ class ReportOptions:
     gencc: pd.DataFrame | None = None
     humap_scores: pd.DataFrame | None = None
     params: dict = field(default_factory=load_params)
+    diagnoses: dict[str, set[str]] | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -47,6 +48,7 @@ class VaseReport:
     n_panel_rows: int = 0
     predictor_means: pd.DataFrame | None = None
     undiagnosed_predictor_means: pd.DataFrame | None = None
+    phenotype_analysis: PhenotypeAnalysis | None = None
     probands: frozenset[str] = field(init=False)
     male_probands: frozenset[str] = field(init=False)
 

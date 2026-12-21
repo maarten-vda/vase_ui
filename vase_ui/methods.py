@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 
 from . import gencc, gene_hit_rules
 from .go_validation import companion_paths
+from .hpo_similarity import METRICS
 from .reference_data import DATA_DIR
 
 
@@ -107,6 +108,11 @@ class MethodsReport:
         for name, values in (("panel", panel), ("undiagnosed", selected), ("phenotype_similarity", phenotypes)):
             if values is not None:
                 self.data["inputs"][name] = self._file(self.args[name])
+        if self.args["diagnoses"]:
+            self.data["inputs"]["diagnoses"] = self._file(self.args["diagnoses"])
+        hp = self.data["parameters"]["phenotypes"]
+        if phenotypes is not None and (self.args["compare_phenotype_metrics"] or hp["metric"] != "jaccard"):
+            self.data["references"]["hpo_hierarchy"] = self._file(DATA_DIR / "hpo_hierarchy.json")
         if self.args["plots"] != "none":
             if self.data["models"] and self.args["plots"] == "all":
                 self.data["references"]["hs_gene_to_uniprot.json"] = self._file(DATA_DIR / "hs_gene_to_uniprot.json")
@@ -122,13 +128,48 @@ class MethodsReport:
         key = "goa" if model == "go" else "humap"
         refs[key] = self._file(params["references"][key])
 
-    def optimisation(self, inputs, params):
-        for model, source in inputs.items():
-            self._training(model, source, params)
+    def optimisation(self, inputs, params, baseline):
+        self.data["optimisation_baseline"] = baseline
+        from .complex_validation import CORUM, GUIDE
+        source = self.args["corum_complexes"]
+        self.data["references"]["corum"] = self._file(source or CORUM)
+        release = "User-supplied CORUM" if source else "CORUM 5.3"
+        definition = (f"{release} human complexes defined validation groups by exact UniProt accession. "
+                      "Isoform IDs were preserved. A partner shared at least one CORUM complex directly. "
+                      "Overlapping complexes were joined through mapped panel proteins for fold assignment. "
+                      "CORUM memberships were not used to calculate either model's scores.")
+        self.data["group_definition"] = definition
+        guide = self.directory / "optimisation_figure_guide.md"
+        guide.write_text(GUIDE + "\n## Group definition for this run\n\n" + definition + "\n", encoding="utf-8")
+        status = self.directory / "grouped_status.tsv"
+        coverage = self.directory / "gene_coverage.tsv"
+        self.outputs(guide, status, coverage, self.directory / "gene_membership.tsv")
+        for key in ("goa", "humap"):
+            if Path(params["references"][key]).is_file():
+                self.data["references"][key] = self._file(params["references"][key])
+        with coverage.open() as stream:
+            self.data["gene_coverage"] = list(csv.DictReader(stream, delimiter="\t"))
+        with status.open() as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        self.data["grouped_validation"] = rows
+        grouped = [row["model"] for row in rows if row["status"] == "evaluated"]
+        for model, path in inputs.items():
+            self._training(model, path, params)
             self.data["models"][model] = "optimised"
-            for name in ("outer_validation", "inner_searches", "parameter_search", "unmatched"):
-                self.outputs(self.directory / model / f"{name}.tsv")
-        self.outputs(self.directory / "optimisation_summary.tsv", self.directory / "optimised_params.toml")
+            self.outputs(self.directory / model / "unmatched.tsv")
+        for folder, models in [(self.directory, inputs), (self.directory / "grouped", grouped)]:
+            if not models:
+                continue
+            self.outputs(folder / "default_vs_optimised.tsv", folder / "optimisation_summary.tsv",
+                         folder / "optimised_params.toml")
+            for model in models:
+                figures = ("parameter_stability", "rank_changes", "paired_performance", "stratified_recovery")
+                for stem in (*figures, "outer_validation", "inner_searches", "parameter_search"):
+                    self.outputs(folder / model / f"{stem}.tsv")
+                if self.args["plots"] != "none":
+                    for stem in (*figures, "optimisation", "parameter_sensitivity"):
+                        for ext in ("pdf", "png"):
+                            self.outputs(folder / model / f"{stem}.{ext}")
 
     def scores(self, model, source, path, params, *, generated):
         self.data["models"][model] = "generated" if generated else "reused"
@@ -172,6 +213,10 @@ class MethodsReport:
                 row["Statistic"]: int(row["Count"]) for row in csv.DictReader(stream, delimiter="\t")
             }
         self.outputs(stats_path, workbook)
+        if self.args["compare_phenotype_metrics"]:
+            self.outputs(f"{report.output_prefix}_phenotype_metrics.tsv",
+                         f"{report.output_prefix}_phenotype_ranks.tsv",
+                         f"{report.output_prefix}_phenotype_thresholds.tsv")
 
     def _paragraphs(self):
         data, args = self.data, self.args
@@ -203,12 +248,22 @@ class MethodsReport:
                        "at least one Moderate, Strong or Definitive submission.")
             if args["phenotype_similarity"]:
                 hp = data["parameters"]["phenotypes"]
-                yield ("Mean exact-term HPO Jaccard similarity was calculated across affected carrier pairs "
+                yield (f"Mean HPO similarity (`{hp['metric']}`) was calculated across affected carrier pairs "
                        "from different families. The null distribution matched family composition and HPO "
                        "counts in powers-of-two bins, sampling without replacement within each draw. "
                        f"With {hp['permutations']:,} draws and seed {hp['random_seed']}, the one-sided empirical "
                        "p-value was (1 + draws at least as large as observed) / (1 + draws). Benjamini–Hochberg "
                        "adjustment covered all testable genes within each cohort before candidate selection.")
+                if args["compare_phenotype_metrics"] or hp["metric"] not in ("jaccard", "ancestor_jaccard"):
+                    yield "Information content used Seco's intrinsic method based on unique HPO descendant counts."
+                if args["compare_phenotype_metrics"]:
+                    yield (f"Known diagnoses were used to compare {', '.join(METRICS)}. Within each proband, "
+                           "carried genes were ranked by decreasing cohort similarity Z-score with average "
+                           "ranks for ties. Recall and mean reciprocal rank counted unranked diagnoses in "
+                           "profiled probands as misses. Median rank and Z-score used ranked diagnoses only. "
+                           "Normalised recovery AUC averaged recall at every integer cutoff through rank 10 "
+                           "or 100. Diagnostic recovery was also tabulated at adjusted p-values of 0.01, "
+                           "0.05 and 0.10 without changing the candidate rules.")
             if any("mean_AlphaMissense" in r["expression"] or "mean_ESM1b" in r["expression"]
                    for r in data["rules"]):
                 yield ("Predictor means used the highest available AlphaMissense and lowest available ESM1b "
@@ -218,10 +273,35 @@ class MethodsReport:
             if args["undiagnosed"]:
                 yield "Candidate selection was repeated independently on the specified undiagnosed family sheets."
         if args["optimise"] is not None:
+            yield data["group_definition"]
+            yield ("Individual validation stratified recovery by direct membership shared with a training seed. "
+                   "Grouped validation excluded unassigned seeds and kept transitive overlaps among panel "
+                   "accessions together in inner and outer folds. Main settings used individual validation. "
+                   "See optimisation_figure_guide.md for the purpose and limitations of each plot.")
+            for row in data["grouped_validation"]:
+                yield (f"{row['model']} grouped validation used {row['eligible']} eligible accessions in "
+                       f"{row['blocks']} blocks, with status {row['status']}.")
             opt = data["parameters"]["optimisation"]
             yield (f"Nested cross-validation grouped training genes by accession with up to {opt['outer_folds']} "
                    f"outer and {opt['inner_folds']} inner folds and seed {opt['random_seed']}. Selection maximised "
                    f"normalised partial recovery AUC through the top {opt['partial_auc_limit']:.2%} of ranks.")
+            yield ("Each outer training set was scored with the initial parameters and the inner-fold winner. "
+                   "Both ranked the same held-out accessions against all model accessions excluding training. "
+                   "Recovery interpolated uniformly across ties. Random ordering recovers the cutoff fraction "
+                   "in expectation. Rank gains subtract optimised midrank percentiles from initial percentiles. "
+                   "Paired comparisons exclude folds where initial scoring failed to converge. "
+                   "Selection was repeated on all mapped accessions for deployment.")
+            if args["plots"] != "none":
+                yield ("Shading shows pointwise 95% percentile intervals from 1,000 bootstrap samples "
+                       "of held-out accessions (whole blocks for grouped validation) using the optimisation seed. Paired curves use identical draws. "
+                       "Intervals condition on the fitted models. Stability counts outer-fold winners only.")
+            yield ("With proband scaling enabled, each training accession contributed its summed proband "
+                   "count to GO term weights or the hu.MAP restart distribution. With scaling disabled, "
+                   "each training accession contributed one vote. Both modes are equivalent for a one-column list.")
+            for model, settings in data["optimisation_baseline"].items():
+                label = "GO similarity" if model == "go" else "hu.MAP random walk with restart"
+                yield (f"{label} initial settings were `{json.dumps(settings, sort_keys=True)}`. "
+                       f"Final settings were `{json.dumps(data['parameters'][model], sort_keys=True)}`.")
         for model, mode in data["models"].items():
             name = "GO" if model == "go" else "hu.MAP"
             if mode == "reused":
@@ -239,6 +319,22 @@ class MethodsReport:
         data = self.data
         lines = ["# VASE UI analysis methods", "", f"Completed {data['completed_utc']}", "",
                  *[text + "\n" for text in data["methods"]]]
+        if "gene_coverage" in data:
+            labels = {"GO_MF": "GO molecular function", "GO_BP": "GO biological process",
+                      "GO_CC": "GO cellular component", "huMAP": "hu.MAP", "CORUM": "CORUM"}
+            lines.extend(["## Causative gene coverage", "",
+                          "Each resolved gene symbol was counted once across training lists, before model "
+                          "exclusions and without weighting by case count. Percentages use all listed genes. "
+                          "Unknown indicates an unmapped accession or unavailable reference.", "",
+                          "| Reference | Present | Absent | Unknown | Total | Coverage (%) |",
+                          "| --- | ---: | ---: | ---: | ---: | ---: |"])
+            for row in data["gene_coverage"]:
+                lines.append(f"| {labels[row['resource']]} | {row['present']} | {row['absent']} | "
+                             f"{row['unknown']} | {row['total']} | {row['percent_of_total']} |")
+            lines.extend(["", "GO coverage requires at least one positive annotation in the aspect, including "
+                          "root terms. hu.MAP coverage requires a network node before interaction filtering. "
+                          "CORUM coverage requires membership in a human complex. See gene_membership.tsv "
+                          "for individual accessions, distinct GO term counts and CORUM IDs.", ""])
         for item in data["workbooks"]:
             lines.extend([f"## `{item['workbook']['name']}`", "",
                           f"Paired pedigree file `{item['pedigree']['name']}`", "",

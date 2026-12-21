@@ -7,10 +7,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from vase_ui import aliases as identifiers
 from . import reference_data
 
 
-def read_genes(path, *, offline=False, gene_map=None):
+def read_genes(path, *, offline=False, gene_map=None, aliases=None):
     """Return symbol, training weight and accession. Uniform inputs vote once per accession."""
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         rows = [row for row in csv.reader(stream, delimiter="\t") if row and row != [""]]
@@ -25,14 +26,24 @@ def read_genes(path, *, offline=False, gene_map=None):
         count = "1" if uniform else row[1].strip()
         if not symbol or not count.isdecimal() or int(count) <= 0:
             raise ValueError("Expected a gene symbol and optional positive integer count, without a header")
-        if symbol not in mapping:
-            mapping[symbol] = "" if offline else reference_data.uniprot_from_gene_name(symbol)
-        key = mapping[symbol]
+        resolver = identifiers.current.get()
+        symbol, key = resolver.seed(symbol, mapping)
+        if key is None:
+            if symbol not in mapping:
+                mapping[symbol] = "" if offline else reference_data.uniprot_from_gene_name(symbol)
+            key = resolver.protein(mapping[symbol])
+        if aliases is not None:
+            aliases.setdefault(key, set()).add(symbol)
         if uniform and key and key in seen:
             continue
         seen.add(key)
         records.append((symbol, int(count), key))
     return pd.DataFrame(records)
+
+
+def training_weights(training, settings):
+    """Apply weighting after aggregating aliases and masking held-out accessions."""
+    return training if settings.get("proband_scaling", True) else (training > 0).astype(float)
 
 
 class Seeds:

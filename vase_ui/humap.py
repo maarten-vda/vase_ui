@@ -9,7 +9,7 @@ import pandas as pd
 from scipy.sparse import diags
 
 from . import reference_data
-from .scoring import Seeds, leave_one_out
+from .scoring import Seeds, leave_one_out, training_weights
 
 
 class ConvergenceError(ValueError):
@@ -65,10 +65,12 @@ class Humap:
             raise ValueError("No training genes matched the hu.MAP network")
         matrix = self.operator(settings)
         alpha = settings["alpha"]
+        training = training_weights(training, settings)
         initial = training / training.sum()
         restart = alpha * initial
         scores = initial
-        for _ in range(settings["max_iterations"]):
+        for iteration in range(1, settings["max_iterations"] + 1):
+            self.last_iterations = iteration
             updated = (1 - alpha) * (matrix @ scores) + restart
             if np.abs(updated - scores).sum() < settings["tolerance"]:
                 return updated
@@ -81,7 +83,8 @@ def generate_scores(genes, path, params):
     model = Humap(params["references"]["humap"])
     settings = params["humap"]
     seeds = Seeds(genes, model.keys, model.missing_status)
-    raw = model.score(seeds.weights, settings)
+    weights = training_weights(seeds.weights, settings)
+    raw = model.score(weights, settings)
     folds = leave_one_out(model, seeds, settings, "humap_score")
     proteins = reference_data.load_uniprot_db()
     scores = pd.DataFrame({
@@ -91,7 +94,7 @@ def generate_scores(genes, path, params):
         "humap_score": raw,
         "humap_score_norm": pd.Series(raw).rank(method="min", pct=True),
         "humap_is_seed": seeds.weights > 0,
-        "seed_weight": seeds.weights / seeds.weights.sum(),
+        "seed_weight": weights / weights.sum(),
         "weighted_degree": model.degree,
     })
     scores.sort_values("humap_score", ascending=False, kind="stable").to_csv(path, sep="\t", index=False)

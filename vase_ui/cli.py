@@ -4,10 +4,13 @@ import argparse
 from collections.abc import Iterable
 from pathlib import Path
 
+from .hpo_similarity import METRICS
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the VASE UI command."""
     parser = argparse.ArgumentParser(description="Generate reports and plots from VASE Excel workbooks.")
+    parser.add_argument("--aliases", metavar="TSV", help="Identifier aliases with columns Id, aliases, type")
     parser.add_argument(
         "--input", help="Comma-separated VASE Excel paths (required for analysis)"
     )
@@ -29,6 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--phenotype-similarity", metavar="PHENOTYPES_TSV",
         help="Compare carrier HPO profiles from a TSV of proband IDs and HPO IDs in either order (header optional)",
+    )
+    parser.add_argument(
+        "--phenotype-metric", choices=METRICS,
+        help="HPO similarity metric for the report (default from [phenotypes] in params.toml)",
+    )
+    parser.add_argument(
+        "--compare-phenotype-metrics", action="store_true",
+        help="Benchmark all HPO metrics against --diagnoses and write per-workbook results",
+    )
+    parser.add_argument(
+        "--diagnoses", metavar="TSV",
+        help="Known diagnoses for --compare-phenotype-metrics (proband_id and causative_gene, optional header)",
     )
     parser.add_argument(
         "--phenotype-permutations", type=int, metavar="N",
@@ -55,6 +70,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--methods-report", action="store_true",
         help="Write analysis_manifest.json and methods_report.md in the output directory",
     )
+    parser.add_argument("--corum-complexes", metavar="TSV",
+                        help="Override the human CORUM complex table for optimisation")
+    parser.add_argument("--optimise-use-cached", metavar="FOLDER",
+                        help="With bare --optimise, redraw saved results without fitting models")
     parser.add_argument("--optimise", nargs="?", const="", metavar="GENES",
                         help="Tune both models on GENES, or tune the models selected by --make_*")
     parser.add_argument("--make_humap_rwr", metavar="INPUT_TSV",
@@ -125,8 +144,15 @@ def validate_args(
     if ((args.phenotype_permutations is not None and args.phenotype_permutations < 1)
             or (args.phenotype_seed is not None and args.phenotype_seed < 0)):
         parser.error("--phenotype-permutations must be positive and --phenotype-seed nonnegative")
-    if not args.phenotype_similarity and (args.phenotype_permutations is not None or args.phenotype_seed is not None):
-        parser.error("--phenotype-permutations and --phenotype-seed require --phenotype-similarity")
+    if args.compare_phenotype_metrics and args.optimise is not None:
+        parser.error("--compare-phenotype-metrics and --optimise cannot be used together")
+    if args.compare_phenotype_metrics and not args.diagnoses:
+        parser.error("--compare-phenotype-metrics requires --diagnoses TSV")
+    if args.diagnoses and not args.compare_phenotype_metrics:
+        parser.error("--diagnoses requires --compare-phenotype-metrics")
+    if not args.phenotype_similarity and (args.phenotype_permutations is not None
+            or args.phenotype_seed is not None or args.phenotype_metric or args.compare_phenotype_metrics):
+        parser.error("Phenotype scoring options require --phenotype-similarity")
     if args.gencc is not None and args.no_reports:
         parser.error("--gencc requires the per-gene workbook, omit --no-reports")
 
@@ -136,6 +162,13 @@ def validate_args(
     if args.go_scores and args.make_go_enrichments:
         parser.error("--go_scores and --make_go_enrichments cannot be used together")
 
+    if args.corum_complexes and (args.optimise is None or args.optimise_use_cached is not None):
+        parser.error("--corum-complexes requires a new --optimise run")
+    if args.optimise_use_cached is not None:
+        if (args.optimise != "" or args.input or args.ped or args.params or args.go_scores
+                or args.make_go_enrichments or args.make_humap_rwr or args.plots == "none"):
+            parser.error("--optimise-use-cached FOLDER requires bare --optimise with plots enabled and no new inputs")
+        return []
     if args.optimise is not None:
         if args.go_scores or (args.optimise and (args.make_go_enrichments or args.make_humap_rwr)):
             parser.error("Use --optimise GENES for both models or --optimise with --make_* gene lists")

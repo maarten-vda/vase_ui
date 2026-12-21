@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="324" viewBox="0 0 240 324" role="img" aria-labelledby="title">
+  <title id="title">VASE UI</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      [fill="#142341"], [fill="#000"] { fill: #fff; }
+      [fill="#54283a"] { fill: #ffded4; }
+      [stroke="#54283a"] { stroke: #ffded4; }
+      [fill="#b3482d"] { fill: #fa906b; }
+      [stroke="#b3482d"] { stroke: #fa906b; }
+    }
+  </style>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="scale(2)">
+    <defs>
+        <clipPath id="amphora-handles">
+            <rect width="120" height="48"/>
+        </clipPath>
+    </defs>
+    <path clip-path="url(#amphora-handles)" stroke="#54283a" stroke-width="7"
+          d="M39 32C4 7 5 46 26 45M81 32C116 7 115 46 94 45"/>
+    <path fill="#b3482d" d="M37 10H83C70 32 96 31 96 48H24C24 31 50 32 37 10M26 79H94Q89 97 73 105L80 113H40L47 105Q31 97 26 79"/>
+    <path stroke="#54283a" stroke-width="8" d="M35 10H85M40 112H80"/>
+    <g transform="translate(60 63.5) scale(0.94) translate(-60 -63.5)">
+        <path stroke="#e38a37" stroke-width="3" d="M28 57V70M55 57V70M65 57V70M92 57V70"/>
+        <path stroke="#b3482d" stroke-width="5" d="M24 55C42 55 42 72 60 72S78 55 96 55M24 72C42 72 42 55 60 55S78 72 96 72"/>
+    </g>
+  </g>
+  <g fill="#142341" transform="translate(15 316) scale(0.054 -0.054)">
+    <path transform="translate(0)" d="M401 0 638 714H476L315 212H313L154 714H-7L224 0Z"/>
+    <path transform="translate(650)" d="M249 276 342 538H344L434 276ZM264 714 -6 0H152L208 159H475L529 0H692L425 714Z"/>
+    <path transform="translate(1355)" d="M176 237H24Q23 171 48.0 123.0Q73 75 115.5 44.0Q158 13 213.5 -1.5Q269 -16 328 -16Q401 -16 456.5 1.0Q512 18 549.5 48.5Q587 79 606.0 121.0Q625 163 625 212Q625 272 599.5 310.5Q574 349 539.0 372.0Q504 395 468.5 405.5Q433 416 413 420Q346 437 304.5 448.0Q263 459 239.5 470.0Q216 481 208.0 494.0Q200 507 200 528Q200 551 210.0 566.0Q220 581 235.5 591.0Q251 601 270.0 605.0Q289 609 308 609Q337 609 361.5 604.0Q386 599 405.0 587.0Q424 575 435.5 554.0Q447 533 449 501H601Q601 563 577.5 606.5Q554 650 514.0 678.0Q474 706 422.5 718.5Q371 731 315 731Q267 731 219.0 718.0Q171 705 133.0 678.0Q95 651 71.5 610.5Q48 570 48 515Q48 466 66.5 431.5Q85 397 115.0 374.0Q145 351 183.0 336.5Q221 322 261 312Q300 301 338.0 292.0Q376 283 406.0 271.0Q436 259 454.5 241.0Q473 223 473 194Q473 167 459.0 149.5Q445 132 424.0 122.0Q403 112 379.0 108.5Q355 105 334 105Q303 105 274.0 112.5Q245 120 223.5 135.5Q202 151 189.0 176.0Q176 201 176 237Z"/>
+    <path transform="translate(2024)" d="M69 714V0H611V132H226V307H572V429H226V582H603V714Z"/>
+  </g>
+  <g fill="#b3482d" transform="translate(170 316) scale(0.054 -0.054)">
+    <path transform="translate(0)" d="M68 714H193V298Q193 262 196.5 225.0Q200 188 216.5 158.5Q233 129 266.5 110.0Q300 91 361 91Q422 91 455.5 110.0Q489 129 505.5 158.5Q522 188 525.5 225.0Q529 262 529 298V714H654V257Q654 188 633.0 137.0Q612 86 573.5 51.5Q535 17 481.0 0.0Q427 -17 361 -17Q295 -17 241.0 0.0Q187 17 148.5 51.5Q110 86 89.0 137.0Q68 188 68 257Z"/>
+    <path transform="translate(742)" d="M76 714H201V0H76Z"/>
+  </g>
+</svg>

@@ -9,6 +9,7 @@ try:
 except ImportError:  # Python 3.10
     import tomli as tomllib
 
+from .hpo_similarity import METRICS
 from .reference_data import DATA_DIR
 
 
@@ -16,11 +17,15 @@ def _valid(name, value):
     def number(x):
         return type(x) in (float, int) and math.isfinite(x)
 
+    if name == "proband_scaling":
+        return type(value) is bool
     if name == "aspect_weights":
         return (isinstance(value, list) and len(value) == 3
                 and all(number(x) and x >= 0 for x in value) and sum(value) > 0)
     if name == "recovery_thresholds":
         return isinstance(value, list) and value and all(number(x) and 0 < x <= 100 for x in value)
+    if name == "metric":
+        return value in METRICS
     if name in ("humap", "goa", "go"):
         return isinstance(value, str) and value.strip()
     if name in ("alpha", "partial_auc_limit"):
@@ -73,7 +78,7 @@ def load_params(path=None):
 
 
 def write_params(path, params):
-    """These settings contain only strings, finite numbers and arrays of numbers."""
+    """These settings contain strings, booleans, finite numbers and arrays."""
     with Path(path).open("w", encoding="utf-8") as out:
         def write_table(section, values):
             print(f"[{section}]", file=out)

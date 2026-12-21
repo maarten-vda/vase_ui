@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .params import load_params
-from .scoring import Seeds, leave_one_out
+from .scoring import Seeds, leave_one_out, training_weights
 
 
 ASPECTS = ("F", "P", "C")
@@ -73,6 +73,7 @@ class GoModel:
     def aspects(self, training, settings):
         # Consecutive aspect-weight trials share the same three percentile vectors.
         beta, gamma = settings["frequency_exponent"], settings["annotation_exponent"]
+        training = training_weights(training, settings)
         signature = beta, gamma, training.tobytes()
         if signature != self._last:
             raw = {}

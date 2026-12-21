@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from vase_ui import aliases as identifiers
 import pandas as pd
 
 from . import reference_data
@@ -16,6 +17,7 @@ from .genotypes import Genotype, parse_genotype, sample_calls
 from .go_validation import mean_go_score
 from .intersections import IntersectionCounts, add_intersection_columns, normalize_variant_component
 from .params import DEFAULTS
+from .phenotype_validation import evaluate_metrics
 from .phenotypes import PhenotypeAnalysis, PhenotypeProfiles, analyse_phenotypes, write_phenotype_sheets
 from .predictors import candidate_predictor_means
 from .reports.formatting import merged_sample_text
@@ -219,6 +221,10 @@ def concatenate_dfs(
     go_enrichments_df: pd.DataFrame | None = None,
     humap_scores: pd.DataFrame | None = None,
     phenotypes: PhenotypeProfiles | None = None,
+    phenotype_metric: str = DEFAULTS["phenotypes"]["metric"],
+    diagnoses: Mapping[str, set[str]] | None = None,
+    comparison_prefix: Path | str | None = None,
+    phenotype_analysis: PhenotypeAnalysis | None = None,
     phenotype_permutations: int = DEFAULTS["phenotypes"]["permutations"],
     phenotype_seed: int = DEFAULTS["phenotypes"]["random_seed"],
     offline: bool = False,
@@ -240,11 +246,18 @@ def concatenate_dfs(
     de_novo = de_novo_counts_by_gene(pedigree, dfs, variants) if pedigree is not None else {}
     clinvar_pathogenic = _clinvar_pathogenic_counts(variants)
     stats = GeneStatistics()
-    if phenotypes is not None:
-        stats.analysis = analyse_phenotypes(
-            phenotypes, {g: c.probands for g, c in carriers_by_gene.items()},
-            dfs, proband_ids, pedigree, permutations=phenotype_permutations, seed=phenotype_seed,
-        )
+    if phenotype_analysis is not None:
+        stats.analysis = phenotype_analysis
+    elif phenotypes is not None:
+        carriers = {g: c.probands for g, c in carriers_by_gene.items()}
+
+        def analyse(scorer):
+            return analyse_phenotypes(
+                phenotypes, carriers, dfs, proband_ids, pedigree, scorer=scorer,
+                permutations=phenotype_permutations, seed=phenotype_seed,
+            )
+
+        stats.analysis = evaluate_metrics(analyse, phenotype_metric, diagnoses, comparison_prefix)
     missing_scores = []
     go_rows = None
     humap = humap_scores.set_index("Key") if humap_scores is not None else None
@@ -263,6 +276,7 @@ def concatenate_dfs(
             uniprot = gene_map[gene]
         else:
             uniprot = reference_data.get_uniprot_from_gene_df(rows, gene, offline=offline)
+        uniprot = identifiers.current.get().protein(uniprot)
         gene_name = uniprot_db[uniprot]["gene_name"] if uniprot in uniprot_db else ""
         gene_length = uniprot_db[uniprot]["length"] if uniprot in uniprot_db else 0
 
@@ -401,6 +415,7 @@ def generate_per_gene_df(
     intersection_counts: IntersectionCounts | None = None,
     *,
     summarize: Callable[[FamilySheets], GeneSummary],
+    summarize_subset: Callable[[FamilySheets], GeneSummary] | None = None,
     gene_panel: Collection[str] | None = None,
     predictor_means: pd.DataFrame | None = None,
     undiagnosed_predictor_means: pd.DataFrame | None = None,
@@ -411,12 +426,12 @@ def generate_per_gene_df(
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Write Excel and return the all-family and undiagnosed variant and gene frames.
 
-    Pass the same report-specific summary function for both sets of families.
+    Only the full cohort is used for diagnosis benchmarking.
     The subset is processed first, as its source frames are shared with the full report.
     """
     selected = {name: frame for name, frame in dfs.items() if undiagnosed_ids and name in undiagnosed_ids}
     if selected:
-        subset, subset_stats, _, _ = summarize(selected)
+        subset, subset_stats, _, _ = (summarize_subset or summarize)(selected)
         subset_frame = _statistics_frame(subset_stats)
     else:
         subset = pd.DataFrame()

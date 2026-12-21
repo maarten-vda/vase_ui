@@ -6,6 +6,7 @@ goa = "goa_human.gaf.gz"
 go = "go.json"
 
 [humap]
+proband_scaling = true
 alpha = 0.4
 minimum_interaction_score = 0.0
 degree_exponent = 0.5
@@ -13,12 +14,15 @@ max_iterations = 100
 tolerance = 1e-6
 
 [go]
+proband_scaling = true
 frequency_exponent = 1.0
 annotation_exponent = 1.0
 # Molecular function, biological process, cellular component
 aspect_weights = [1, 1, 1]
 
 [phenotypes]
+# jaccard, ancestor_jaccard, simgic, resnik_bma, lin_bma or jiang_bma
+metric = "jaccard"
 permutations = 10000
 random_seed = 0
 
@@ -44,6 +48,7 @@ partial_auc_limit = 0.10
 
 # Candidate grids. Use a one-element list to fix a setting during search.
 [optimisation.humap]
+proband_scaling = [true, false]
 alpha = [0.4, 0.2, 0.6, 0.8]
 minimum_interaction_score = [0.0, 0.1, 0.5]
 degree_exponent = [0.5, 0.25, 0.75]
@@ -51,6 +56,7 @@ max_iterations = [100, 200]
 tolerance = [1e-6, 1e-8]
 
 [optimisation.go]
+proband_scaling = [true, false]
 frequency_exponent = [1.0, 0.0, 0.5, 1.25]
 annotation_exponent = [1.0, 0.0, 0.5, 1.25]
 aspect_weights = [

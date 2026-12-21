@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import combinations, groupby
 from math import fsum
@@ -13,6 +13,7 @@ import re
 import numpy as np
 import pandas as pd
 
+from .hpo_similarity import Scorer, jaccard
 from .params import DEFAULTS
 
 
@@ -33,6 +34,8 @@ class PhenotypeAnalysis:
     families: dict[str, str]
     carriers: dict[str, tuple[str, ...]]
     summaries: dict[str, dict[str, int | float | None]]
+    z_scores: dict[str, float | None] = field(default_factory=dict)
+    scorer: Scorer = jaccard
 
 
 def load_phenotypes(path: str | Path) -> PhenotypeProfiles:
@@ -94,18 +97,14 @@ def _profiled_families(
     return families
 
 
-def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
-    shared = len(a & b)
-    return shared / (len(a) + len(b) - shared)
-
-
 def phenotype_pairs(
     profiles: PhenotypeProfiles, families: Mapping[str, str], participants: Collection[str],
+    scorer: Scorer = jaccard,
 ) -> Iterator[tuple[str, str, float]]:
-    """Compare exact HPO IDs once per unordered pair from different families."""
+    """Compare HPO profiles once per unordered pair from different families."""
     for first, second in combinations(participants, 2):
         if families[first] != families[second]:
-            yield first, second, _jaccard(profiles[first], profiles[second])
+            yield first, second, scorer(profiles[first], profiles[second])
 
 
 def _sample_indices(rng: np.random.Generator, size: int, count: int, draws: int) -> np.ndarray:
@@ -158,9 +157,9 @@ def _draw_carriers(
             yield np.column_stack(members)
 
 
-def _similarities(profiles: list[frozenset[str]]) -> SimilarityLookup:
+def _similarities(profiles: list[frozenset[str]], scorer: Scorer = jaccard) -> SimilarityLookup:
     """Use a small dense lookup for common cohorts and bound memory for larger cohorts."""
-    if len(profiles) <= 2048:
+    if scorer is jaccard and len(profiles) <= 2048:
         # Accumulate shared-term counts using an inverted index. At most 32 MiB.
         by_term = defaultdict(list)
         for index, terms in enumerate(profiles):
@@ -174,12 +173,30 @@ def _similarities(profiles: list[frozenset[str]]) -> SimilarityLookup:
             row /= sizes[i] + sizes - row
         return lambda first, second: scores[first, second]
 
+    if len(profiles) <= 2048:
+        # Populate only pairs actually sampled. Repeated draws then use NumPy indexing.
+        size = len(profiles)
+        scores = np.full(size * size, np.nan)
+
+        def matrix_lookup(first, second):
+            indices = np.minimum(first, second) * size + np.maximum(first, second)
+            missing = np.isnan(scores[indices])
+            if missing.any():
+                for index in np.unique(indices[missing]):
+                    i, j = divmod(index, size)
+                    scores[index] = scorer(profiles[i], profiles[j])
+            return scores[indices]
+
+        return matrix_lookup
+
     @lru_cache(maxsize=131072)
     def similarity(i, j):
-        return _jaccard(profiles[i], profiles[j])
+        return scorer(profiles[i], profiles[j])
 
     def lookup(first, second):
-        return np.fromiter((similarity(i, j) for i, j in zip(first, second)), float, len(first))
+        # Cache each unordered pair once, even when families swap positions.
+        low, high = np.minimum(first, second), np.maximum(first, second)
+        return np.fromiter((similarity(i, j) for i, j in zip(low, high)), float, len(first))
     return lookup
 
 
@@ -222,7 +239,7 @@ def analyse_phenotypes(
     phenotypes: PhenotypeProfiles, carriers: Mapping[str, Collection[str]],
     dfs: Mapping[str, pd.DataFrame], proband_ids: Collection[str], pedigree: pd.DataFrame | None,
     *, permutations: int = DEFAULTS["phenotypes"]["permutations"],
-    seed: int = DEFAULTS["phenotypes"]["random_seed"],
+    seed: int = DEFAULTS["phenotypes"]["random_seed"], scorer: Scorer = jaccard,
 ) -> PhenotypeAnalysis:
     """Compare carrier HPO overlap with matched groups of profiled affected participants."""
     if permutations < 1 or seed < 0:
@@ -254,7 +271,7 @@ def analyse_phenotypes(
         n_pairs = _pair_count(layout)
         mean = None
         if n_pairs:
-            pairs = phenotype_pairs(profiles, families, participants)
+            pairs = phenotype_pairs(profiles, families, participants, scorer)
             mean = fsum(score for _, _, score in pairs) / n_pairs
             if _can_permute(layout, pools):
                 groups[layout].append(gene)
@@ -264,24 +281,28 @@ def analyse_phenotypes(
             "HPO_overlap_difference": None, "HPO_empirical_p": None, "HPO_FDR": None,
         }
 
+    z_scores = dict.fromkeys(summaries)
     # Share the null distribution across genes with identical matching requirements.
     if groups:
         rng = np.random.default_rng(seed)
-        similarity = _similarities(list(profiles.values()))
+        similarity = _similarities(list(profiles.values()), scorer)
         for layout, genes in sorted(groups.items()):
             null = _null_means(layout, pools, similarity, permutations, rng)
             expected = float(null.mean())
+            sd = float(null.std())
             null.sort()
             for gene in genes:
                 summary = summaries[gene]
                 observed = summary["mean_phenotype_similarity"]
+                if sd > 1e-12:
+                    z_scores[gene] = (observed - expected) / sd
                 # Include ties even if the addition order differs between matching groups.
                 exceedances = permutations - int(null.searchsorted(observed * (1 - 1e-12)))
                 summary["expected_HPO_overlap"] = expected
                 summary["HPO_overlap_difference"] = observed - expected
                 summary["HPO_empirical_p"] = (1 + exceedances) / (1 + permutations)
         _adjust_fdr(summaries)
-    return PhenotypeAnalysis(profiles, families, profiled, summaries)
+    return PhenotypeAnalysis(profiles, families, profiled, summaries, z_scores, scorer)
 
 
 def _term_families(analysis: PhenotypeAnalysis, people: Collection[str]) -> dict[str, set[str]]:
@@ -344,7 +365,7 @@ def write_phenotype_sheets(book, analysis: PhenotypeAnalysis) -> None:
     rows = (
         [gene, first, second, score]
         for gene, people in sorted(analysis.carriers.items())
-        for first, second, score in phenotype_pairs(analysis.profiles, analysis.families, people)
+        for first, second, score in phenotype_pairs(analysis.profiles, analysis.families, people, analysis.scorer)
     )
     _write_rows(book, "Phenotype_pairs", [
         "Gene", "participant_id_1", "participant_id_2", "phenotype_similarity",

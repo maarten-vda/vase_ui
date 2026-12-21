@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VASE logo</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            background: white;
+        }
+        svg { display: block; width: min(240px, 70vw, 60vh); }
+    </style>
+</head>
+<body>
+    <main>
+        <!-- Attic amphora -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"  fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Attic amphora">
+            <defs>
+                <clipPath id="amphora-handles">
+                    <rect width="120" height="48"/>
+                </clipPath>
+            </defs>
+            <path clip-path="url(#amphora-handles)" stroke="#54283a" stroke-width="7"
+                  d="M39 32C4 7 5 46 26 45M81 32C116 7 115 46 94 45"/>
+            <path fill="#b3482d" d="M37 10H83C70 32 96 31 96 48H24C24 31 50 32 37 10M26 79H94Q89 97 73 105L80 113H40L47 105Q31 97 26 79"/>
+            <path stroke="#54283a" stroke-width="8" d="M35 10H85M40 112H80"/>
+            <g transform="translate(60 63.5) scale(0.94) translate(-60 -63.5)">
+                <path stroke="#e38a37" stroke-width="3" d="M28 57V70M55 57V70M65 57V70M92 57V70"/>
+                <path stroke="#b3482d" stroke-width="5" d="M24 55C42 55 42 72 60 72S78 55 96 55M24 72C42 72 42 55 60 55S78 72 96 72"/>
+            </g>
+        </svg>
+    </main>
+</body>
+</html>
