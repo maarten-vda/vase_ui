@@ -13,22 +13,18 @@ To prioritise genes for further investigation, you can compare patient phenotype
 
 ## Installation
 
-Clone the repository for the Python installation or to use the example files.
+Install VASE UI directly from GitHub with Python 3.10 or later and Git.
 
 ```bash
-git clone https://github.com/maarten-vda/vase_ui.git
-cd vase_ui
+pip3 install git+https://github.com/maarten-vda/vase_ui.git --user
 ```
 
-### Python with setup.py
+### Installing from source
 
-Use Python 3.10 and pip to install the package and dependencies defined in [setup.py](setup.py).
+On GitHub, select **Code → Download ZIP** and extract the archive. From the directory containing [setup.py](setup.py), run the following command.
 
 ```bash
-python3.10 -m venv .venv
-source .venv/bin/activate
-python -m pip install .
-vase_ui --help
+pip3 install . --user
 ```
 
 ### Apptainer
@@ -42,14 +38,47 @@ apptainer exec vase_ui.sif vase_ui --help
 
 You can copy `vase_ui.sif` to a machine with Apptainer and run it there without Docker.
 
+### Reference files
+
+Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the features you use. Basic reports and plots work without these downloads.
+
+| Reference file | Used for | Python configuration |
+| --- | --- | --- |
+| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `references.goa` |
+| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `references.go` |
+| [`gencc.tsv`](https://thegencc.org/download/action/submissions-export-tsv?format=new) | GenCC gene–disease annotations | `--gencc FILE` |
+| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `references.humap` |
+| [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
+
+For GO and hu.MAP, set the file paths under `[references]` in a [TOML file](docs/wiki/Getting-started.md#optional-reference-data-for-python-installations) and pass it with `--params local.toml`.
+
 ## Usage and options
 
-Run the supplied example from the repository root. For Apptainer, replace `vase_ui` with `apptainer exec vase_ui.sif vase_ui`.
+Run the supplied example from the repository root using the files in [test_data](test_data/).
+
+### Python
 
 ```bash
 vase_ui --input test_data/tooltip_annotations_vase.xlsx \
     --ped test_data/tooltip_annotations.ped --output results --offline
 ```
+
+### Apptainer
+
+With `vase_ui.sif` in the current directory, mount the sample files read-only and write reports to `results/` on the host.
+
+```bash
+mkdir -p results
+apptainer exec \
+    --bind "$PWD/test_data:/input:ro" \
+    --bind "$PWD/results:/output" \
+    vase_ui.sif vase_ui \
+    --input /input/tooltip_annotations_vase.xlsx \
+    --ped /input/tooltip_annotations.ped \
+    --output /output --offline
+```
+
+### Reviewing results
 
 Open `results/tooltip_annotations_vase_report.html` in a browser to review variants by family.
 For multiple workbooks, use distinct filename stems and pair each workbook with its pedigree in the same order.
@@ -381,20 +410,10 @@ ___
 
 ### Python quickstart
 
-Run the examples from the repository root. If you need a local copy, clone the repository first.
+Run the examples from the repository root. See [Installing from source](#installing-from-source) to get a local copy.
 
-    git clone https://github.com/maarten-vda/vase_ui.git
-    cd vase_ui
+After [installation](#installation), run the supplied example.
 
-Use an existing Python 3.10 environment or create one with Conda.
-
-    conda create --name vase_ui python=3.10.11 pip
-    conda activate vase_ui
-
-Install the same dependency versions as the Dockerfile and run the supplied example.
-
-    python -m pip install numpy==2.2.6 pandas==2.2.3 requests==2.32.3 \
-        scipy==1.15.1 openpyxl==3.1.5 matplotlib==3.10.0 networkx==3.4.2 tomli==2.2.1
     python run_vase_ui.py --input test_data/tooltip_annotations_vase.xlsx \
         --ped test_data/tooltip_annotations.ped --output results
 

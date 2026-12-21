@@ -1,24 +1,37 @@
 ## Python quickstart
 
-Run the examples from the repository root. If you need a local copy, clone the repository first.
+Install VASE UI directly from GitHub with Python 3.10 or later and Git.
 
-    git clone https://github.com/maarten-vda/vase_ui.git
-    cd vase_ui
+```bash
+pip3 install git+https://github.com/maarten-vda/vase_ui.git --user
+```
 
-Use an existing Python 3.10 environment or create one with Conda.
+## Installing from source
 
-    conda create --name vase_ui python=3.10.11 pip
-    conda activate vase_ui
+On GitHub, select **Code → Download ZIP** and extract the archive. From the directory containing [setup.py](https://github.com/maarten-vda/vase_ui/blob/main/setup.py), run the following command.
 
-Install VASE UI and run the supplied example.
+```bash
+pip3 install . --user
+```
 
-    python -m pip install .
+Run the supplied example from the repository root.
+
     vase_ui --input test_data/tooltip_annotations_vase.xlsx \
         --ped test_data/tooltip_annotations.ped --output results --offline
 
 Open `results/tooltip_annotations_vase_report.html` in a browser. The same directory contains the per-gene HTML report, Excel workbook, cohort TSV and both basic figures.
 
 ## Optional reference data for Python installations
+
+Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the features you use. Basic reports and plots work without these downloads.
+
+| Reference file | Used for | Python configuration |
+| --- | --- | --- |
+| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `references.goa` |
+| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `references.go` |
+| [`gencc.tsv`](https://thegencc.org/download/action/submissions-export-tsv?format=new) | GenCC gene–disease annotations | `--gencc FILE` |
+| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `references.humap` |
+| [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
 
 For the examples below, keep downloaded references in the checkout's `data/` directory. The installed command uses its own copy of the bundled templates and defaults. To use downloaded files with the installed command, save the following as `local.toml` in the repository root and pass `--params local.toml` when generating scores. Paths are relative to the TOML file.
 
