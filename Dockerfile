@@ -18,6 +18,11 @@ RUN curl -fsSL --retry 5 --retry-delay 5 \
       https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob \
  && echo "e7929e799b0e2257f13f632195583d7044b5e4dd610bd6901deeb09e29921372  humap3_complex_pairs_20240929.pairsWprob" | sha256sum -c -
 
+RUN curl -fsSL --retry 5 --retry-delay 5 \
+      -o corum_human_5.3.tsv \
+      'https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt' \
+ && echo "5e40556eb59bb767f3396ba8c080f64c777903ffca9102345fdc35662a2e0282  corum_human_5.3.tsv" | sha256sum -c -
+
 FROM python:3.10.11-slim
 
 WORKDIR /app

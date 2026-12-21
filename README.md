@@ -1,8 +1,8 @@
-VASE UI is a program for easier viewing of genetic variants produced by [VASE](https://github.com/maarten-vda/vase), as well as the identification of novel causative genes.
-
 <p align="center">
   <img src="logos/ui_logo.svg" alt="VASE UI" width="200">
 </p>
+
+VASE UI is a program for easier viewing of genetic variants produced by [VASE](https://github.com/maarten-vda/vase), as well as the identification of novel causative genes.
 
 ## Introduction
 

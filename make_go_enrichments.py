@@ -12,6 +12,7 @@ import pandas as pd
 from vase_ui.go_validation import ASPECTS, GoModel, companion_paths, term_counts
 from vase_ui.params import load_params
 from vase_ui.scoring import Seeds, read_genes
+from vase_ui import aliases as identifiers
 from vase_ui.reference_data import load_gene_map, uniprot_from_gene_name
 
 
@@ -227,6 +228,7 @@ def add_go_to_tsv(
 def main() -> None:
     """Load the GO references once for both weighting and scoring."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aliases", metavar="TSV", help="Identifier aliases with columns Id, aliases, type")
     parser.add_argument("--input", required=True, help="Gene symbols with optional tab-separated counts")
     parser.add_argument("--output", required=True, help="Path to the GO similarity score TSV")
     parser.add_argument("--params", help="Custom TOML settings")
@@ -236,10 +238,15 @@ def main() -> None:
     args = parser.parse_args()
     try:
         params = load_params(args.params)
-        genes = read_genes(args.input, gene_map=load_gene_map(), offline=args.offline)
+        with identifiers.using_aliases(identifiers.read_aliases(args.aliases)):
+            genes = read_genes(args.input, gene_map=load_gene_map(), offline=args.offline)
         annotations = preload_goa(args.goa or params["references"]["goa"])
         labels = preprocess_json(args.go or params["references"]["go"])
-        counts = _count_terms(genes, annotations, labels)
+        count_genes = genes
+        if not params["go"]["proband_scaling"]:
+            count_genes = genes.drop_duplicates(subset=[2]).copy()
+            count_genes[1] = 1
+        counts = _count_terms(count_genes, annotations, labels)
         _write_scores(counts, args.output, annotations, labels, genes, params["go"])
     except (OSError, ValueError) as error:
         parser.error(str(error))
