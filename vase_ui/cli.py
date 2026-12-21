@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use local annotations only and skip UniProt web lookups for unmapped gene symbols",
     )
     parser.add_argument("--params", metavar="TOML", help="Override settings in data/params.toml")
+    parser.add_argument("--goa", metavar="GAF.GZ", help="Override the compressed GO annotation file")
+    parser.add_argument("--go", metavar="JSON", help="Override the GO ontology JSON file")
+    parser.add_argument("--humap", metavar="FILE", help="Override the hu.MAP interaction pairs file")
     parser.add_argument(
         "--methods-report", action="store_true",
         help="Write analysis_manifest.json and methods_report.md in the output directory",
@@ -166,6 +169,7 @@ def validate_args(
         parser.error("--corum-complexes requires a new --optimise run")
     if args.optimise_use_cached is not None:
         if (args.optimise != "" or args.input or args.ped or args.params or args.go_scores
+                or args.goa or args.go or args.humap
                 or args.make_go_enrichments or args.make_humap_rwr or args.plots == "none"):
             parser.error("--optimise-use-cached FOLDER requires bare --optimise with plots enabled and no new inputs")
         return []

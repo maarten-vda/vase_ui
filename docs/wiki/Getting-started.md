@@ -25,15 +25,26 @@ Open `results/tooltip_annotations_vase_report.html` in a browser. The same direc
 
 Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the features you use. Basic reports and plots work without these downloads.
 
-| Reference file | Used for | Python configuration |
+| Reference file | Used for | Command-line option |
 | --- | --- | --- |
-| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `references.goa` |
-| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `references.go` |
+| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `--goa GAF.GZ` |
+| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `--go JSON` |
 | [`gencc.tsv`](https://thegencc.org/download/action/submissions-export-tsv?format=new) | GenCC gene–disease annotations | `--gencc FILE` |
-| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `references.humap` |
+| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `--humap FILE` |
 | [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
 
-For the examples below, keep downloaded references in the checkout's `data/` directory. The installed command uses its own copy of the bundled templates and defaults. To use downloaded files with the installed command, save the following as `local.toml` in the repository root and pass `--params local.toml` when generating scores. Paths are relative to the TOML file.
+Pass `--goa`, `--go` and `--humap` directly to override individual reference paths in `--params`. Relative command-line paths start from the working directory. Omitted options keep their TOML settings or bundled defaults.
+
+Generate both sets of scores using downloaded references without a TOML file.
+
+```bash
+vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
+    --goa data/goa_human.gaf.gz --go data/go.json \
+    --humap data/humap3_complex_pairs_20240929.pairsWprob \
+    --output results --offline
+```
+
+Alternatively, save these paths in `local.toml` and pass `--params local.toml`. Relative paths in the file resolve from its directory.
 
 ```toml
 [references]

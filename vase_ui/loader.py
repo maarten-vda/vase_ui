@@ -113,6 +113,8 @@ def load_go_scores(
     *,
     offline: bool = False,
     params_path=None,
+    goa: str | Path | None = None,
+    go: str | Path | None = None,
 ) -> pd.DataFrame | None:
     """Read supplied scores or generate one reusable TSV for all input workbooks."""
     if enrichment_input:
@@ -126,6 +128,10 @@ def load_go_scores(
             command.append("--offline")
         if params_path:
             command.extend(["--params", str(params_path)])
+        if goa is not None:
+            command.extend(["--goa", str(goa)])
+        if go is not None:
+            command.extend(["--go", str(go)])
         subprocess.run(command, check=True)
     if scores_path:
         if not is_score_file(scores_path, "go"):

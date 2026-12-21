@@ -10,7 +10,7 @@ Omit the workbook and pedigree to generate score files alone. Each model runs on
         --make_go_enrichments results/go_enrichment_scores.tsv \
         --make_humap_rwr results/humap_scores.tsv --output another_analysis
 
-[The bundled parameter file](https://github.com/maarten-vda/vase_ui/blob/main/data/params.toml) defines the defaults and search grids. Pass a partial file with `--params my_params.toml`. The remaining settings use the defaults. Explicit phenotype flags override their TOML values. Relative paths in a custom `[references]` section resolve beside that file. Use paths visible inside the container for Docker runs.
+[The bundled parameter file](https://github.com/maarten-vda/vase_ui/blob/main/data/params.toml) defines the defaults and search grids. Pass a partial file with `--params my_params.toml`. The remaining settings use the defaults. Explicit phenotype and reference file flags override their TOML values. Relative paths in a custom `[references]` section resolve beside that file. Use paths visible inside the container for Docker runs.
 
 ```toml
 [humap]

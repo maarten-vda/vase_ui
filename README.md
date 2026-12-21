@@ -33,7 +33,7 @@ Use Apptainer to pull the VASE UI image directly from Docker Hub.
 
 ```bash
 apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
-apptainer exec vase_ui.sif vase_ui --help
+apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui --help
 ```
 
 You can copy `vase_ui.sif` to a machine with Apptainer and run it there without Docker.
@@ -42,48 +42,18 @@ You can copy `vase_ui.sif` to a machine with Apptainer and run it there without 
 
 Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the features you use. Basic reports and plots work without these downloads.
 
-| Reference file | Used for | Python configuration |
+| Reference file | Used for | Command-line option |
 | --- | --- | --- |
-| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `references.goa` |
-| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `references.go` |
+| [`goa_human.gaf.gz`](https://current.geneontology.org/annotations/goa_human.gaf.gz) | Human gene annotations for Gene Ontology (GO) scoring | `--goa GAF.GZ` |
+| [`go.json`](https://purl.obolibrary.org/obo/go.json) | GO terms and their relationships for GO scoring | `--go JSON` |
 | [`gencc.tsv`](https://thegencc.org/download/action/submissions-export-tsv?format=new) | GenCC gene–disease annotations | `--gencc FILE` |
-| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `references.humap` |
+| [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `--humap FILE` |
 | [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
 
-For GO and hu.MAP, set the file paths under `[references]` in a [TOML file](docs/wiki/Getting-started.md#optional-reference-data-for-python-installations) and pass it with `--params local.toml`.
+Pass `--goa`, `--go` and `--humap` directly to override individual reference paths in `--params`. Relative command-line paths start from the working directory. Omitted options keep their TOML settings or bundled defaults.
 
 ## Usage and options
 
-Run the supplied example from the repository root using the files in [test_data](test_data/).
-
-### Python
-
-```bash
-vase_ui --input test_data/tooltip_annotations_vase.xlsx \
-    --ped test_data/tooltip_annotations.ped --output results --offline
-```
-
-### Apptainer
-
-With `vase_ui.sif` in the current directory, mount the sample files read-only and write reports to `results/` on the host.
-
-```bash
-mkdir -p results
-apptainer exec \
-    --bind "$PWD/test_data:/input:ro" \
-    --bind "$PWD/results:/output" \
-    vase_ui.sif vase_ui \
-    --input /input/tooltip_annotations_vase.xlsx \
-    --ped /input/tooltip_annotations.ped \
-    --output /output --offline
-```
-
-### Reviewing results
-
-Open `results/tooltip_annotations_vase_report.html` in a browser to review variants by family.
-For multiple workbooks, use distinct filename stems and pair each workbook with its pedigree in the same order.
-
-### Inputs and annotations
 
 | Option | Purpose |
 | --- | --- |
@@ -123,11 +93,22 @@ For multiple workbooks, use distinct filename stems and pair each workbook with 
 ### Gene scoring and optimisation
 
 To generate scores without reports, omit `--input` and `--ped`. Provide one gene symbol per line, optionally followed by a tab and a positive proband count.
-For a Python installation, use `--params` to [configure downloaded GO and hu.MAP references](docs/wiki/Getting-started.md#optional-reference-data-for-python-installations).
+
+Generate both sets of scores using downloaded references without a TOML file.
+
+```bash
+vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
+    --goa data/goa_human.gaf.gz --go data/go.json \
+    --humap data/humap3_complex_pairs_20240929.pairsWprob \
+    --output results --offline
+```
 
 | Option | Purpose |
 | --- | --- |
 | `--params TOML` | Override selected settings or reference paths in [params.toml](data/params.toml). |
+| `--goa GAF.GZ` | Supply compressed GO annotations for scoring and optimisation. |
+| `--go JSON` | Supply the GO ontology used to label terms in generated scores. |
+| `--humap FILE` | Supply the hu.MAP interaction pairs for scoring and optimisation. |
 | `--go_scores TSV` | Load existing Gene Ontology (GO) scores. |
 | `--make_go_enrichments TSV` | Generate GO scores from genes or reuse a GO score file. Use instead of `--go_scores`. |
 | `--make_humap_rwr TSV` | Generate hu.MAP network scores from genes or reuse a hu.MAP score file. |
@@ -442,6 +423,7 @@ Add `--plot-programmatic-workflow` to any analysis command to save these files a
         [--gene-hit-rules PATH] [--gencc TSV] [--methods-report]
         [--figure-style {standard,publication,thesis}]
         [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV]
+        [--goa GAF.GZ] [--go JSON] [--humap FILE]
         [--make_humap_rwr INPUT_TSV] [--params TOML] [--optimise [GENES]]
 
 For multiple reports, list the workbook and PED paths in matching order. Each workbook uses its own pedigree.
@@ -537,6 +519,9 @@ Invoke `vase_ui` explicitly after the image path.
 
 		--make_go_enrichments INPUT_TSV	Generate or reuse GO similarity scores.
 		--make_humap_rwr INPUT_TSV	Generate or reuse hu.MAP network scores.
+		--goa GAF.GZ			Compressed GO annotations.
+		--go JSON			GO ontology.
+		--humap FILE			hu.MAP interaction pairs.
 		--params TOML			Override settings in data/params.toml.
 		--optimise [GENES]		Tune both models on GENES or use the --make_* inputs.
 
@@ -563,7 +548,7 @@ Omit the workbook and pedigree to generate score files alone. Each model runs on
         --make_go_enrichments results/go_enrichment_scores.tsv \
         --make_humap_rwr results/humap_scores.tsv --output another_analysis
 
-[The bundled parameter file](data/params.toml) defines the defaults and search grids. Pass a partial file with `--params my_params.toml`. The remaining settings use the defaults. Explicit phenotype flags override their TOML values. Relative paths in a custom `[references]` section resolve beside that file. Use paths visible inside the container for Docker runs.
+[The bundled parameter file](data/params.toml) defines the defaults and search grids. Pass a partial file with `--params my_params.toml`. The remaining settings use the defaults. Explicit phenotype and reference file flags override their TOML values. Relative paths in a custom `[references]` section resolve beside that file. Use paths visible inside the container for Docker runs.
 
 ```toml
 [humap]

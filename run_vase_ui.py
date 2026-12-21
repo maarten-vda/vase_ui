@@ -126,7 +126,10 @@ def _score_inputs(args, directory, params, methods=None):
     genes = args.make_go_enrichments
     if genes and loader.is_score_file(genes, "go"):
         go_path, genes = genes, None
-    scores = loader.load_go_scores(go_path, genes, directory, offline=args.offline, params_path=args.params)
+    scores = loader.load_go_scores(
+        go_path, genes, directory, offline=args.offline, params_path=args.params,
+        goa=args.goa, go=args.go,
+    )
     if methods and scores is not None:
         methods.scores("go", go_path or genes, go_path or Path(directory) / "go_enrichment_scores.tsv",
                        params, generated=bool(genes))
@@ -152,6 +155,10 @@ def _score_inputs(args, directory, params, methods=None):
 
 def _configure(args, directory, methods=None):
     params = load_params(args.params)
+    for key in ("goa", "go", "humap"):
+        path = getattr(args, key)
+        if path is not None:
+            params["references"][key] = str(Path(path).resolve())
     phenotype = params["phenotypes"]
     if args.phenotype_metric:
         phenotype["metric"] = args.phenotype_metric

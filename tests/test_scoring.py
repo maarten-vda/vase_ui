@@ -195,6 +195,30 @@ class ScoringTests(unittest.TestCase):
         labels = plots["humap_top_genes"].axes[0].get_yticklabels()
         self.assertEqual([label.get_text() for label in labels], ["Y"])
 
+    @patch.object(reference_data, "load_uniprot_db", new=lambda: {})
+    def test_reference_flags_generate_scores_without_toml_and_override_custom_paths(self):
+        self.genes.write_text("BRCA1\nBRCA2\n")
+        self.pairs.write_text("P38398\tP04637\t0.8\nP51587\tP04637\t0.3\n")
+        goa = self.root / "annotations.gaf.gz"
+        with gzip.open(goa, "wt") as stream:
+            for key in ("P38398", "P51587", "P04637"):
+                stream.write(f"UniProtKB\t{key}\tgene\tenables\tGO:1\tref\tEXP\t\tF\n")
+        ontology = self.root / "ontology.json"
+        ontology.write_text('{"graphs":[]}')
+        self.config.write_text('[references]\ngoa="missing"\ngo="missing"\nhumap="missing"\n')
+        refs = {"goa": str(goa), "go": str(ontology), "humap": str(self.pairs)}
+        for name, extra in (("direct", []), ("override", ["--params", str(self.config)])):
+            output = self.root / name
+            run_vase_ui.main([
+                "--offline", "--output", str(output), "--make_go_enrichments", str(self.genes),
+                "--make_humap_rwr", str(self.genes), "--goa", refs["goa"], "--go", refs["go"],
+                "--humap", refs["humap"], *extra,
+            ])
+            self.assertEqual(load_params(output / "analysis_params.toml")["references"],
+                             {k: str(Path(v).resolve()) for k, v in refs.items()})
+            for filename in ("go_enrichment_scores.tsv", "humap_scores.tsv"):
+                self.assertTrue((output / filename).is_file())
+
     def test_both_models_nested_run_then_reuse_without_references(self):
         data = Path(run_vase_ui.__file__).parent / "test_data"
         accessions = ["P38398", "P51587", "Q06609", "Q86YC2", "P04637"]
