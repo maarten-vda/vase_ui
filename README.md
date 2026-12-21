@@ -56,42 +56,42 @@ Pulling the Apptainer image automatically downloads the following reference file
 
 ### Inputs and annotations
 
-| Option | Required | Input | Purpose |
+| Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `-h`, `--help` | No | — | Show usage and exit. |
-| `--input` | Yes | One or more comma-separated VASE Excel paths with distinct filename stems | Select workbooks to analyse. |
-| `--ped` | Yes | Comma-separated PED paths, one per workbook in the same order | Identify family relationships for each workbook. |
-| `--output` | No | Directory path (default current directory) | Save results here, creating the directory if needed. |
-| `--aliases` | No | TSV with columns `Id`, `aliases` and `type` | Map alternative gene symbols and UniProt IDs to canonical identifiers. |
-| `--panel` | No | Text file with one gene symbol per line | Mark panel genes in the per-gene workbook. |
-| `--panel-filter` | No | — | Restrict reports and plots to panel genes. Requires `--panel`. |
-| `--undiagnosed` | No | Text file with one PED family ID per line | Highlight undiagnosed families and generate a separate candidate sheet for them. |
-| `--gene-hit-rules` | No | Candidate gene rules file | Replace the [default rules](data/default_candidate_genes.rules) for both candidate sheets. |
-| `--gencc` | No | GenCC submissions TSV (default `data/gencc.tsv` if present) | Annotate genes with disease associations. |
-| `--offline` | No | — | Skip UniProt web lookups for unmapped gene symbols. |
+| `-h`, `--help` | Show usage and exit. | — | No |
+| `--input` | Select workbooks to analyse. | One or more comma-separated VASE Excel paths with distinct filename stems | Yes |
+| `--ped` | Identify family relationships for each workbook. | Comma-separated PED paths, one per workbook in the same order | Yes |
+| `--output` | Save results here, creating the directory if needed. | Directory path (default current directory) | No |
+| `--aliases` | Map alternative gene symbols and UniProt IDs to canonical identifiers. | TSV with columns `Id`, `aliases` and `type` | No |
+| `--panel` | Mark panel genes in the per-gene workbook. | Text file with one gene symbol per line | No |
+| `--panel-filter` | Restrict reports and plots to panel genes. Requires `--panel`. | — | No |
+| `--undiagnosed` | Highlight undiagnosed families and generate a separate candidate sheet for them. | Text file with one PED family ID per line | No |
+| `--gene-hit-rules` | Replace the [default rules](data/default_candidate_genes.rules) for both candidate sheets. | Candidate gene rules file | No |
+| `--gencc` | Annotate genes with disease associations. | GenCC submissions TSV (default `data/gencc.tsv` if present) | No |
+| `--offline` | Skip UniProt web lookups for unmapped gene symbols. | — | No |
 
 ### Reports and figures
 
-| Option | Required | Input | Purpose |
+| Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--plots` | No | `none`, `basic` (default) or `all` | Disable plots, draw density and read depth, or add cohort figures and a combined PDF. |
-| `--figure-style` | No | `standard` (default), `publication` or `thesis` | Select the layout. Publication and thesis layouts add multi-panel figures with `--plots all`. |
-| `--no-reports` | No | — | Skip HTML, Excel and TSV reports to generate figures only. |
-| `--methods-report` | No | — | Write `analysis_manifest.json` and `methods_report.md` once per run. |
-| `--plot-programmatic-workflow` | No | — | Save a workflow PDF and script overview. |
+| `--plots` | Disable plots, draw density and read depth, or add cohort figures and a combined PDF. | `none`, `basic` (default) or `all` | No |
+| `--figure-style` | Select the layout. Publication and thesis layouts add multi-panel figures with `--plots all`. | `standard` (default), `publication` or `thesis` | No |
+| `--no-reports` | Skip HTML, Excel and TSV reports to generate figures only. | — | No |
+| `--methods-report` | Write `analysis_manifest.json` and `methods_report.md` once per run. | — | No |
+| `--plot-programmatic-workflow` | Save a workflow PDF and script overview. | — | No |
 
 ### Phenotype comparisons
 
 All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
 
-| Option | Required | Input | Purpose |
+| Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--phenotype-similarity` | No | TSV of proband IDs and Human Phenotype Ontology (HPO) IDs in either column order, optional header | Compare carrier phenotypes across families. |
-| `--phenotype-metric` | No | `jaccard` (default), `ancestor_jaccard`, `simgic`, `resnik_bma`, `lin_bma` or `jiang_bma` | Select the similarity metric for the report. |
-| `--phenotype-permutations` | No | Positive integer (default 10,000) | Set the number of matched draws per testable gene. |
-| `--phenotype-seed` | No | Nonnegative integer (default 0) | Set the random seed for matched comparisons. |
-| `--compare-phenotype-metrics` | No | — | Benchmark all six metrics against known diagnoses. |
-| `--diagnoses` | No | TSV of proband IDs and causative genes, optional header | Identify known diagnoses for benchmarking. |
+| `--phenotype-similarity` | Compare carrier phenotypes across families. | TSV of proband IDs and Human Phenotype Ontology (HPO) IDs in either column order, optional header | No |
+| `--phenotype-metric` | Select the similarity metric for the report. | `jaccard` (default), `ancestor_jaccard`, `simgic`, `resnik_bma`, `lin_bma` or `jiang_bma` | No |
+| `--phenotype-permutations` | Set the number of matched draws per testable gene. | Positive integer (default 10,000) | No |
+| `--phenotype-seed` | Set the random seed for matched comparisons. | Nonnegative integer (default 0) | No |
+| `--compare-phenotype-metrics` | Benchmark all six metrics against known diagnoses. | — | No |
+| `--diagnoses` | Identify known diagnoses for benchmarking. | TSV of proband IDs and causative genes, optional header | No |
 
 ### Gene scoring and optimisation
 
@@ -104,18 +104,18 @@ vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
     --output results --offline
 ```
 
-| Option | Required | Input | Purpose |
+| Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--params` | No | TOML file | Override selected settings or reference paths in [params.toml](data/params.toml). |
-| `--goa` | No | Gzip-compressed GO annotation file (`.gaf.gz`) | Map proteins to GO terms for scoring and optimisation. |
-| `--go` | No | GO ontology JSON file | Label terms in generated GO scores. |
-| `--humap` | No | hu.MAP interaction pairs file | Define the network for scoring and optimisation. |
-| `--go_scores` | No | GO scores TSV | Load existing GO scores. Cannot be combined with `--make_go_enrichments`. |
-| `--make_go_enrichments` | No | Gene list or saved GO scores TSV | Generate or reuse GO scores. |
-| `--make_humap_rwr` | No | Gene list or saved hu.MAP scores TSV | Generate or reuse hu.MAP network scores. |
-| `--optimise` | No | Optional gene list | Tune both models, or omit the list to tune only the models selected by the generation options. |
-| `--corum-complexes` | No | Human CORUM complex TSV | Define validation groups for a new optimisation run. |
-| `--optimise-use-cached` | No | Directory containing saved optimisation results | Redraw results without refitting. Requires `--optimise` without a gene list. |
+| `--params` | Override selected settings or reference paths in [params.toml](data/params.toml). | TOML file | No |
+| `--goa` | Map proteins to GO terms for scoring and optimisation. | Gzip-compressed GO annotation file (`.gaf.gz`) | No |
+| `--go` | Label terms in generated GO scores. | GO ontology JSON file | No |
+| `--humap` | Define the network for scoring and optimisation. | hu.MAP interaction pairs file | No |
+| `--go_scores` | Load existing GO scores. Cannot be combined with `--make_go_enrichments`. | GO scores TSV | No |
+| `--make_go_enrichments` | Generate or reuse GO scores. | Gene list or saved GO scores TSV | No |
+| `--make_humap_rwr` | Generate or reuse hu.MAP network scores. | Gene list or saved hu.MAP scores TSV | No |
+| `--optimise` | Tune both models, or omit the list to tune only the models selected by the generation options. | Optional gene list | No |
+| `--corum-complexes` | Define validation groups for a new optimisation run. | Human CORUM complex TSV | No |
+| `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise` without a gene list. | Directory containing saved optimisation results | No |
 
 Gene lists contain one gene symbol per line, optionally followed by a tab and a positive integer proband count.
 
