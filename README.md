@@ -1,6 +1,128 @@
-# UI for VASE
-___
+VASE UI is a program for easier viewing of genetic variants produced by [VASE](https://github.com/maarten-vda/vase), as well as the identification of novel causative genes.
+
+<p align="center">
+  <img src="logos/ui_logo.svg" alt="VASE UI" width="200">
+</p>
+
 ## Introduction
+
+VASE UI pairs each VASE Excel workbook with a pedigree file and creates HTML reports organised by family and by gene.
+You can review recurrent and de novo variants across families and use custom rules to shortlist candidate genes in an Excel workbook.
+Cohort statistics and plots summarise inheritance patterns, read depth and the distribution of variants across the genome.
+To prioritise genes for further investigation, you can compare patient phenotypes and score genes using Gene Ontology annotations and hu.MAP protein interactions.
+
+## Installation
+
+Clone the repository for the Python installation or to use the example files.
+
+```bash
+git clone https://github.com/maarten-vda/vase_ui.git
+cd vase_ui
+```
+
+### Python with setup.py
+
+Use Python 3.10 and pip to install the package and dependencies defined in [setup.py](setup.py).
+
+```bash
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+vase_ui --help
+```
+
+### Apptainer
+
+Use Apptainer to pull the VASE UI image directly from Docker Hub.
+
+```bash
+apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
+apptainer exec vase_ui.sif vase_ui --help
+```
+
+You can copy `vase_ui.sif` to a machine with Apptainer and run it there without Docker.
+
+## Usage and options
+
+Run the supplied example from the repository root. For Apptainer, replace `vase_ui` with `apptainer exec vase_ui.sif vase_ui`.
+
+```bash
+vase_ui --input test_data/tooltip_annotations_vase.xlsx \
+    --ped test_data/tooltip_annotations.ped --output results --offline
+```
+
+Open `results/tooltip_annotations_vase_report.html` in a browser to review variants by family.
+For multiple workbooks, use distinct filename stems and pair each workbook with its pedigree in the same order.
+
+### Inputs and annotations
+
+| Option | Purpose |
+| --- | --- |
+| `-h`, `--help` | Show usage and exit. |
+| `--input FILE[,FILE...]` | Supply VASE Excel workbooks. Required for workbook analysis. |
+| `--ped FILE[,FILE...]` | Supply one PED file per workbook. Required for workbook analysis. |
+| `--output DIR` | Create the output directory if needed. Defaults to the current directory. |
+| `--aliases TSV` | Map alternative gene symbols and UniProt IDs using columns `Id`, `aliases` and `type`. |
+| `--panel FILE` | Mark genes in the workbook using a list of gene symbols, one per line. |
+| `--panel-filter` | Restrict reports and plots to genes in `--panel`. |
+| `--undiagnosed FILE` | Highlight families listed by PED family ID and generate a separate candidate sheet for them. |
+| `--gene-hit-rules FILE` | Replace the [default candidate rules](data/default_candidate_genes.rules) for both candidate sheets. |
+| `--gencc TSV` | Supply a GenCC submissions export instead of the default `data/gencc.tsv`, if present. |
+| `--offline` | Skip UniProt web lookups for unmapped gene symbols. |
+
+### Reports and figures
+
+| Option | Purpose |
+| --- | --- |
+| `--plots MODE` | Choose `none`, `basic` (default, density and read depth) or `all` (adds cohort figures and a combined PDF). |
+| `--figure-style STYLE` | Choose `standard` (default), `publication` or `thesis`. The latter two add multi-panel figures with `--plots all`. |
+| `--no-reports` | Skip the HTML, Excel and TSV reports to generate figures only. |
+| `--methods-report` | Write `analysis_manifest.json` and `methods_report.md` once per run. |
+| `--plot-programmatic-workflow` | Save a workflow PDF and script overview. Can run without a workbook or PED file. |
+
+### Phenotype comparisons
+
+| Option | Purpose |
+| --- | --- |
+| `--phenotype-similarity TSV` | Compare carriers across families using proband IDs and Human Phenotype Ontology (HPO) IDs in either column order. |
+| `--phenotype-metric METRIC` | Choose `jaccard` (default), `ancestor_jaccard`, `simgic`, `resnik_bma`, `lin_bma` or `jiang_bma`. |
+| `--phenotype-permutations N` | Set matched draws per testable gene (default 10,000). |
+| `--phenotype-seed N` | Set a nonnegative random seed for matched comparisons (default 0). |
+| `--compare-phenotype-metrics` | Benchmark all six metrics using `--phenotype-similarity` and `--diagnoses`. |
+| `--diagnoses TSV` | Supply known proband ID and causative gene pairs for benchmarking. The header is optional. |
+
+### Gene scoring and optimisation
+
+To generate scores without reports, omit `--input` and `--ped`. Provide one gene symbol per line, optionally followed by a tab and a positive proband count.
+For a Python installation, use `--params` to [configure downloaded GO and hu.MAP references](docs/wiki/Getting-started.md#optional-reference-data-for-python-installations).
+
+| Option | Purpose |
+| --- | --- |
+| `--params TOML` | Override selected settings or reference paths in [params.toml](data/params.toml). |
+| `--go_scores TSV` | Load existing Gene Ontology (GO) scores. |
+| `--make_go_enrichments TSV` | Generate GO scores from genes or reuse a GO score file. Use instead of `--go_scores`. |
+| `--make_humap_rwr TSV` | Generate hu.MAP network scores from genes or reuse a hu.MAP score file. |
+| `--optimise [GENES]` | Tune both models on a gene file. Omit the file to tune the models selected by the two generation options. |
+| `--corum-complexes TSV` | Supply a human CORUM complex table for optimisation. |
+| `--optimise-use-cached DIR` | Use with `--optimise` without a gene file to redraw saved results without refitting. |
+
+## Author
+
+Written by Maarten van den Ancker at the University of Edinburgh.
+
+LLM Usage Disclosure: Coding tasks were assisted by the Language Models GPT 4o, GPT 6 Luna, Claude Sonnet 4.5, and GitHub copilot. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
+
+## Copyright and license
+
+Copyright (c) 2026 Maarten van den Ancker
+
+VASE UI is distributed under the [MIT License](LICENSE).
+
+<details>
+<summary>Full guide to reports, scoring, validation and development</summary>
+
+### Default outputs
+
 VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/david-a-parry/vase) to HTML reports for ease of clinical interpretation. By default, each input produces the following reports and figures.
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports. 
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort. 
@@ -48,7 +170,7 @@ The default rules exclude OBSCN, PLEC, NEB, SYNE1, MACF1 and TTN. All other gene
 | Any | Any | > 3 hemizygotes |
 | ≥ 1 | Any | ≥ 3 distinct de novo sites |
 
-`n_alts` counts distinct carried ALT alleles. `n_de_novos` counts distinct de novo sites. The combined threshold adds `n_comp_hets` (probands) to `n_homs` (proband–site calls). The sum can include multiple observations from one person. `n_hemizygotes` counts male haploid or homozygous alternate calls in X-linked genes, also by proband and site. `mean_HPO_overlap` is the mean pairwise Jaccard similarity. Unavailable GO or HPO means are blank.
+`n_alts` counts distinct carried ALT alleles. `n_de_novos` counts distinct de novo sites. The combined threshold adds `n_comp_hets` (probands) to `n_homs` (proband–site calls). The sum can include multiple observations from one person. `n_hemizygotes` counts male haploid or homozygous alternate calls in X-linked genes, also by proband and site. `mean_HPO_overlap` is the mean pairwise similarity under the selected phenotype metric (default Jaccard). Unavailable GO or HPO means are blank.
 
 For the predictor rule, each distinct site contributes once per gene in the cohort being evaluated. VASE UI takes the highest AlphaMissense and lowest ESM1b score across transcript annotations at each site, then averages available sites separately for each predictor. Missing scores cannot satisfy a threshold. Each candidate sheet includes the cohort, matching rule names (`matched_rules`), match count (`n_matched_rules`), exclusion rules, selection flag and values used by the rules. Existing candidate columns retain their short names and appear only once. Only selected genes appear on these sheets, so `selected` is TRUE and `exclusion_rules` is blank. The rule summary counts excluded matches.
 
@@ -112,9 +234,73 @@ participant_id	hpo_id
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results \
         --phenotype-similarity "$PHENOTYPES_TSV" --offline
 
-For each gene, VASE UI compares unordered pairs of affected carriers from **different PED families**. This excludes siblings and all other within-family comparisons. Each eligible pair has equal weight. Jaccard similarity divides the number of shared exact HPO IDs by the number of distinct IDs in either profile. If the example participants belong to different families, their score is 1/3. Duplicate annotations do not increase the score. The calculation uses only the TSV and requires no ontology or internet connection. The optional `--offline` flag also disables the UniProt fallback for unmapped genes.
+For each gene, VASE UI compares unordered pairs of affected carriers from **different PED families**. This excludes siblings and all other within-family comparisons. Each eligible pair has equal weight. Jaccard similarity divides the number of shared exact HPO IDs by the number of distinct IDs in either profile. If the example participants belong to different families, their score is 1/3. Duplicate annotations do not increase the score. Default Jaccard scoring uses only the TSV and requires no ontology or internet connection. The optional `--offline` flag also disables the UniProt fallback for unmapped genes.
 
-`n_phenotyped_families`, `n_phenotype_pairs` and `mean_phenotype_similarity` describe the observed comparisons. Fewer than two profiled carrier families leave the mean blank. A measured zero means the compared profiles shared no terms. `Phenotype_pairs` contains participant IDs and observed pair scores. `shared_phenotypes` lists HPO IDs present in at least two carrier families, together with counts, denominators and proportions among profiled carrier families and all profiled families. Each family contributes at most once per term. Both detailed worksheets describe the full cohort and continue on numbered sheets if needed.
+`n_phenotyped_families`, `n_phenotype_pairs` and `mean_phenotype_similarity` describe the observed comparisons. Fewer than two profiled carrier families leave the mean blank. For exact Jaccard, zero means no shared terms. `Phenotype_pairs` contains participant IDs and observed pair scores. `shared_phenotypes` lists HPO IDs present in at least two carrier families, together with counts, denominators and proportions among profiled carrier families and all profiled families. Each family contributes at most once per term. Both detailed worksheets describe the full cohort and continue on numbered sheets if needed.
+
+#### Selecting a similarity metric
+
+Set `metric` under `[phenotypes]` in `data/params.toml` or a custom `--params` file. A command-line override such as `--phenotype-metric lin_bma` takes precedence. The same metric applies to the observed scores, permutations and pair worksheet. The shared terms worksheet always lists exact input annotations.
+
+| Metric | Calculation |
+| --- | --- |
+| `jaccard` | Intersection size divided by union size for the original profiles |
+| `ancestor_jaccard` | Jaccard after adding all ancestors except the universal root |
+| `simgic` | Sum of information content (IC) in the expanded intersection divided by that in the expanded union |
+| `resnik_bma` | IC of the most informative common ancestor (MICA), aggregated by best match average |
+| `lin_bma` | Twice the MICA IC divided by the sum of the two term ICs, aggregated by best match average |
+| `jiang_bma` | Jiang–Conrath similarity `1 / (1 + IC(a) + IC(b) - 2 IC(MICA))`, aggregated by best match average |
+
+Best match average takes each original term's best match in the other profile, averages within each direction, then averages the two directions equally. All ontology metrics read `data/hpo_hierarchy.json` locally. Intrinsic Seco IC is `1 - log(1 + unique descendants) / log(number of terms)`. This measures ontology specificity independently of cohort prevalence. The root has IC 0 and leaves have IC 1. Unknown IDs are isolated with IC 1 and can match only themselves. Undefined zero-denominator comparisons score zero.
+
+#### Benchmarking with known diagnoses
+
+Use a two-column tab-separated file. The header is optional. Preserve leading zeroes in IDs and use exact gene symbols as reported in the workbook. Duplicate proband–gene pairs count once.
+
+```tsv
+proband_id	causative_gene
+001	SCN1A
+002	KCNQ2
+```
+
+```bash
+python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results \
+    --phenotype-similarity phenotypes.tsv --compare-phenotype-metrics \
+    --diagnoses diagnoses.tsv --offline --plots all --figure-style thesis
+```
+
+Comparison evaluates all six metrics using the same seed and matched draws on each full workbook. The selected metric still supplies the report and any undiagnosed subset. Comparison runs separately from `--optimise` and leaves the default unchanged.
+
+- `<stem>_phenotype_metrics.tsv` reports coverage, median causal gene rank, recall at 1, 5 and 10, mean reciprocal rank, median causal gene Z-score, normalised recovery AUC through ranks 10 and 100, and elapsed seconds per metric.
+- `<stem>_phenotype_ranks.tsv` lists each diagnosis, number of rankable candidates, rank, Z-score and status per metric.
+- `<stem>_phenotype_thresholds.tsv` counts tested genes, genes passing each HPO FDR cutoff and profiled diagnoses recovered. Recovery requires the proband to carry the causal gene and that gene to pass the cutoff. These counts describe the HPO condition alone, before candidate inclusion and exclusion rules.
+
+For each profiled proband, rank their carried genes by decreasing cohort Z-score, calculated as (observed mean − permutation mean) / permutation standard deviation. Tied genes receive their average rank. Genes without a matched test or with effectively zero null variation cannot be ranked. Missing, uncarried and unrankable causal genes count as misses for recall and reciprocal rank. Medians use ranked diagnoses only. Unprofiled or out-of-cohort IDs are listed and excluded from aggregate performance. Check coverage alongside the medians, particularly for genes seen in only one family.
+
+Runtime includes scoring and permutations, excluding shared ontology setup, ranking and file writing. The program caches repeated term and participant comparisons and processes metrics in sequence. For a quick trial, add `--phenotype-permutations 1000`. Use more draws for stable ranks and p-values.
+
+#### Reading the comparison figures
+
+With `--plots all`, the `<stem>_plots/gene_discovery/` directory contains PDF, SVG, PNG and caption files. The combined visualisations PDF also includes these plots. Use `--plots none` for tables alone.
+
+- **phenotype_recovery** shows the fraction of profiled diagnoses recovered within the first *k* genes. Normalised recovery AUC through *K* is the mean of recall at every integer cutoff from 1 through *K*. A gene ranked second contributes 0.9 to AUC through rank 10. A missed diagnosis contributes zero. The logarithmic axis changes only the display. This is a review-budget measure, distinct from ROC AUC. When candidate lists are short, also inspect recall at 1 and the number of rankable candidates.
+- **phenotype_ranks** compares causal genes with other carried genes in the same probands. A proband must have a ranked causal gene and at least one ranked comparator. Each proband–gene pair contributes once, so longer candidate lists contribute more background observations. The other genes are not independently verified negatives. The plot shows dots for groups with no rank variation.
+- **phenotype_enrichment** compares the number of profiled carrier families against the gene's similarity Z-score. Each metric uses one point per rankable gene carried by a diagnosed proband. Highlighted genes are causal in at least one such carrier. Genes shared by several probands appear once per panel.
+
+Plots without eligible observations are omitted. With one causal gene per proband and *k* predictions per proband, precision at *k* equals recall at *k* divided by *k*. A separate rank-based precision–recall plot would largely repeat the recovery curve.
+
+#### Choosing an HPO candidate rule
+
+Choose a review budget before comparing metrics. For example, use `recovery_auc_10` if reviewing up to ten genes per proband. Then compare the number of genes flagged and the diagnostic recall at `HPO_FDR` cutoffs of 0.01, 0.05 and 0.10. A possible inclusion rule for a 5% target is
+
+```text
+[Phenotype enrichment across families]
+HPO_FDR <= 0.05
+```
+
+This tests enrichment relative to the matched permutation background. It does not estimate the probability of gene causality. The BH adjustment is within each metric and cohort. Selecting a metric or cutoff on the same diagnoses used for evaluation can overstate performance. Freeze both choices and validate with independent families, recomputing scores and permutations on the validation cohort. To preserve the existing defaults, use a copy of `data/default_candidate_genes.rules` with `--gene-hit-rules`. Adding an inclusion rule allows genes to qualify through that rule alone, subject to exclusions.
+
+If few genes pass, check permutation resolution. With *B* draws the smallest possible empirical p-value is 1 / (*B* + 1). Detecting a single isolated hit at BH level 0.05 among 10,000 tested genes can require at least 199,999 permutations.
 
 #### Matched permutation analysis
 
@@ -122,7 +308,7 @@ The null distribution estimates how much phenotype overlap would occur among com
 
 1. Group participants by the number of distinct HPO terms, using bins of 1, 2–3, 4–7, 8–15 and so on. Match families by the complete set of these bins, including multiplicities.
 2. Exchange families within each matching group without replacement per draw. Within each sampled family, draw the required number of participants from each bin. This preserves the number of carrier families, profiled family sizes, carrier counts per family and approximate annotation depth.
-3. Recompute the cross-family mean Jaccard similarity in each draw. Genes with identical matching requirements share the same null draws. `expected_HPO_overlap` is the mean of these simulated statistics. `HPO_overlap_difference` is observed minus expected.
+3. Recompute the cross-family mean using the selected metric in each draw. Genes with identical matching requirements share the same null draws. `expected_HPO_overlap` is the mean of these simulated statistics. `HPO_overlap_difference` is observed minus expected.
 4. For B draws and b simulated means at least as large as the observed mean, `HPO_empirical_p` is the one-sided probability estimate (b + 1) / (B + 1). Ties count towards b. `HPO_FDR` is the Benjamini–Hochberg adjusted p-value across all testable genes before candidate selection. The full and undiagnosed cohorts are evaluated and adjusted separately.
 
 Inferential fields remain blank when there are no cross-family comparisons or when matching permits no alternative set of carriers. These tests measure phenotype convergence conditional on the matched variables. They do not establish causality.
@@ -231,7 +417,9 @@ Add `--plot-programmatic-workflow` to any analysis command to save these files a
     python run_vase_ui.py --input VASE_REPORT[,VASE_REPORT...] --ped PED[,PED...]
         [--output OUTPUT_DIR] [--plots {none,basic,all}] [--no-reports] [--plot-programmatic-workflow]
         [--panel PATH [--panel-filter]] [--undiagnosed UNDIAGNOSED_IDS] [--offline]
-        [--phenotype-similarity PHENOTYPES_TSV [--phenotype-permutations N] [--phenotype-seed N]]
+        [--phenotype-similarity PHENOTYPES_TSV [--phenotype-metric METRIC]
+            [--phenotype-permutations N] [--phenotype-seed N]
+            [--compare-phenotype-metrics --diagnoses TSV]]
         [--gene-hit-rules PATH] [--gencc TSV] [--methods-report]
         [--figure-style {standard,publication,thesis}]
         [--go_scores GO_TSV | --make_go_enrichments INPUT_TSV]
@@ -283,7 +471,11 @@ The Docker image runs `vase_ui` as its entry point. Pass the arguments directly 
 
 ### Apptainer
 
-With an Apptainer image named `vase_ui.sif`, invoke `vase_ui` explicitly after the image path.
+If you haven't downloaded the image yet, pull it from Docker Hub.
+
+    apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
+
+Invoke `vase_ui` explicitly after the image path.
 
     apptainer exec vase_ui.sif vase_ui --help
     mkdir -p results
@@ -301,7 +493,10 @@ With an Apptainer image named `vase_ui.sif`, invoke `vase_ui` explicitly after t
 
 		--plots {none,basic,all}	Select figure collection (default basic).
 		--figure-style {standard,publication,thesis}	Select the print layout.
-		--phenotype-similarity PHENOTYPES_TSV	Add exact-term HPO comparisons to the workbook.
+		--phenotype-similarity PHENOTYPES_TSV	Add cross-family HPO comparisons to the workbook.
+		--phenotype-metric METRIC	Choose a report metric (default jaccard).
+		--compare-phenotype-metrics	Benchmark all six metrics separately from --optimise.
+		--diagnoses TSV			Known proband–gene pairs for comparison (optional header).
 		--phenotype-permutations N	Number of matched draws per test (default 10000).
 		--phenotype-seed N		Nonnegative seed for HPO permutations (default 0).
 		--gene-hit-rules PATH		Replace the default rules and exclusions for both candidate sheets.
@@ -362,7 +557,7 @@ aspect_weights = [1, 2, 1]
 max_html_file_size_bytes = 50000000
 ```
 
-Other sections control phenotype permutations, the random seed, validation cutoffs in percent, ranking plot lengths, ideogram bin size in base pairs and the QUAL histogram. Rule expressions remain in the separate candidate rules file. Runs with custom settings or a generation flag save `analysis_params.toml` when writing reports. This records the invocation settings. Keep the original generation settings with any reused score files. Optimisation writes its selected settings to `optimised_params.toml`.
+Other sections control the phenotype metric, phenotype permutations, the random seed, validation cutoffs in percent, ranking plot lengths, ideogram bin size in base pairs and the QUAL histogram. Rule expressions remain in the separate candidate rules file. Runs with custom settings or a generation flag save `analysis_params.toml` when writing reports. This records the invocation settings. Keep the original generation settings with any reused score files. Optimisation writes its selected settings to `optimised_params.toml`.
 
 ### hu.MAP random walk with restart
 
@@ -390,7 +585,47 @@ Tune both models on a shared training file, or specify one model with a generati
     python run_vase_ui.py --optimise --make_humap_rwr genes.tsv --output tuning_humap
     python run_vase_ui.py --optimise --make_go_enrichments genes.tsv --output tuning_go
 
+Each model directory includes a vector `optimisation.pdf` and a 300 dpi `optimisation.png` unless you specify `--plots none`. Panel A shows eligible settings from the final cross-validation search. Look up trial IDs in `parameter_search.tsv`. Panel B estimates performance on held-out outer folds, pooling accessions with equal weight. The faint lines show individual folds. The random baseline is the expected recovery under random ranking.
+
+The accompanying `parameter_sensitivity.pdf` and `.png` show every parameter pair. Each cell averages full-panel cross-validation scores over eligible combinations of the remaining parameters. A dash means no eligible combination. Convergence failures can change the mix of settings contributing to each mean. Use `parameter_search.tsv` to inspect individual trials.
+
+Optimisation automatically writes `methods_report.md` and `analysis_manifest.json`. The default comparator uses the starting model settings, including any `--params` overrides. In `paired_performance.tsv` each row compares the same outer test fold under those settings and the winner selected using only that fold’s training data. The corresponding figure connects each pair and shows pooled recovery against the expected random diagonal. Folds with a nonconvergent baseline are flagged and excluded from paired plots.
+
+Each model’s `rank_changes.tsv` lists input gene symbols, including unmatched genes with missing ranks. Aliases share one accession-level evaluation. Positive gains mean better ranks after tuning. The rank change figure highlights gains outside Q1 − 1.5 × IQR or Q3 + 1.5 × IQR and labels up to five extreme gains and losses each. These are descriptive flags, not significance tests. Both figures are exported as PDF and PNG unless `--plots none` is set.
+
+The pooled recovery curves show pointwise 95% bootstrap intervals from 1,000 accession resamples using the optimisation seed. Both paired curves use the same draws. Intervals describe held-out accessions conditional on the fitted models and do not capture refitting or split variability. `default_vs_optimised.tsv` pools matched accessions and reports optimised minus default. Lower median rank percentiles are better. Each model's `parameter_stability.tsv` and heatmap compare inner-search winners across outer folds with the full-panel winner. Match counts exclude the final column. Fixed settings always match, and ties follow grid order.
+
+To redraw all five figures per model and rebuild the stability and comparison tables without scoring or downloading references, run
+
+    python run_vase_ui.py --optimise --optimise-use-cached tuning
+
+This reads the saved TOML, summary and model TSVs, including rank changes and paired performance. It writes to `tuning/regenerated/` by default. Use `--output PATH` for another destination. The original methods report and manifest describe the fitting run. A run with `--plots none` also saves the tables needed for regeneration.
+
+### Causative gene coverage
+
+A fresh `--optimise` run writes `gene_membership.tsv` for the union of the submitted training lists and `gene_coverage.tsv` for the counts and percentages in `methods_report.md`. Each resolved symbol counts once regardless of training weight. The membership table includes the UniProt accession, training lists, distinct positive GO term counts for molecular function (MF), biological process (BP) and cellular component (CC), hu.MAP network presence before edge filtering, and human CORUM complex IDs. GO counts include root terms and exclude negated annotations. An unmapped symbol or unavailable optional reference yields `Unknown`. Percentages use all submitted resolved symbols. The validation folds still operate on distinct mapped accessions.
+
+### Human CORUM validation groups
+
+Both models use human complexes from [CORUM](https://mips.helmholtz-muenchen.de/corum/) for validation. hu.MAP still supplies the RWR interaction network. GO scoring uses GO annotations. Neither model uses CORUM memberships as scoring features.
+
+Docker downloads the [human table](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) and verifies the CORUM 5.3 checksum. For local runs save that release as `data/corum_human_5.3.tsv` or specify a CORUM export explicitly. The TSV must include `complex_id`, `organism` and `subunits_uniprot_id`. Only Human records are used. Semicolon-separated UniProt accessions are matched exactly, retaining isoform suffixes.
+
+    python run_vase_ui.py --optimise genes.tsv --corum-complexes corum_human.tsv --output tuning
+
+Individual validation retains all model-mapped panel accessions. The main `stratified_recovery.tsv` and figure distinguish a training protein sharing a CORUM complex, no such training protein, and no CORUM match. `outer_validation.tsv` records `corum_complex_ids` separately from the block label. Main deployment settings come from individual validation.
+
+In `grouped/`, each model excludes unassigned seeds and keeps overlapping complexes connected through mapped panel proteins together during inner and outer splitting. The full candidate background remains available. Confidence bands resample whole blocks. A block may span several complexes. The stratified figure separates blocks with one panel protein from blocks with several. Check `grouped_status.tsv` for eligible counts and insufficient blocks. Different model coverage can yield different folds. Curated evidence can overlap with GO and hu.MAP. Holding out complexes does not establish generalisation to unseen pathways.
+
+Run a fresh optimisation in a new output directory when changing membership sources. Cached plotting preserves the original folds and partner classifications. See `optimisation_figure_guide.md` for each plot's purpose.
+
+The RWR search tables include `mean_iterations` over converged inner fits. Compare eligible rows with the same remaining settings when assessing computational cost. Selection still maximises partial AUC with grid order breaking ties.
+
 Use one or both generation flags with bare `--optimise` to supply model-specific training lists. Add `--input` and `--ped` to generate reports using the selected settings in the same run. Otherwise use `--params tuning/optimised_params.toml` when generating scores later. The exported file includes resolved reference paths. Update those paths if moving to another environment.
+
+Both models default to `proband_scaling = true`. Both search grids include `proband_scaling = [true, false]` on identical folds. With scaling, GO terms receive summed proband counts and RWR restart probabilities are proportional to counts. Without scaling each mapped accession contributes one vote after combining aliases. Evaluation gives each held-out accession equal weight in both cases. This removes the effect of unequal counts but complexes with more distinct seed proteins can still contribute more weight.
+
+Use a two-column input with varying counts to compare the modes. With a one-column list they coincide and the default grid favours scaling on an exact tie between otherwise identical trials. Inspect `proband_scaling` in `parameter_search.tsv` and `inner_searches.tsv` for each design. The selected mode is saved separately for each model in `optimised_params.toml`.
 
 Edit the arrays under `[optimisation.humap]` or `[optimisation.go]` to change the grid. A one-element array fixes that parameter. The hu.MAP search evaluates restart probability, interaction threshold, degree exponent, iteration limit and convergence tolerance. Any trial that fails to converge on an inner fold is excluded. The selected trial must also converge on refit. Iteration limits and tolerances control numerical accuracy, so inspect convergence before interpreting small ranking differences.
 
@@ -457,11 +692,11 @@ To generate only the scores, run the standalone script. Its `--output` argument 
 
 By default the workbook and HTML average the three normalised aspect scores, including recorded zeroes. For example, 0, 0.6 and 0.9 give 0.5. Previously the workbook returned 0 whenever any component was zero. Missing accessions or missing components leave the mean unavailable. HTML rounds to two decimal places. Generated aspect scores use the minimum rank in tied groups divided by the number of background accessions, so a raw zero can have a small positive percentile.
 
-Both generation commands also write `<scores-stem>_terms.tsv` and `<scores-stem>_validation.tsv`. Keep these files together with the corresponding scores when using `--go_scores`. The term table gives proband-weighted counts, with one contribution per input gene per distinct term. The GAF reader retains the first non-comment record and excludes negated (`NOT`) relationships. Regenerate scores to apply these corrections to earlier analyses.
+Both generation commands also write `<scores-stem>_terms.tsv` and `<scores-stem>_validation.tsv`. Keep these files together with the corresponding scores when using `--go_scores`. The term table sums the selected training weights once per distinct term per accession. The GAF reader retains the first non-comment record and excludes negated (`NOT`) relationships. Regenerate scores to apply these corrections to earlier analyses.
 
 Each validation fold removes a training gene's entire UniProt accession, including duplicate rows and aliases. VASE UI recomputes term weights, background scores and aspect percentiles using the remaining training genes. It ranks the held-out accession by mean GO score against the background after excluding remaining training accessions. The output records the candidate count, best and worst positions within a tie, midpoint rank as a percentage from the top, number of annotations and status. Genes without annotations and folds with no remaining training genes are reported separately and excluded from the curve.
 
-With `--plots all`, the GO figures show the top ten training terms by proband count, the fifteen highest mean scores among locally mapped report genes, the best fifteen held-out ranks, and recovery across all evaluated folds. The curve compares recovery with random ranking and reports the top 1%, 5% and 10%. Ties receive fractional credit. The training list and term contributions cannot be reconstructed from a scores-only TSV, so in that case only the report-gene ranking is available.
+With `--plots all`, the GO figures show the top ten training terms by summed training weight, the fifteen highest mean scores among locally mapped report genes, the best fifteen held-out ranks, and recovery across all evaluated folds. The curve compares recovery with random ranking and reports the top 1%, 5% and 10%. Ties receive fractional credit. The training list and term contributions cannot be reconstructed from a scores-only TSV, so in that case only the report-gene ranking is available.
 
 This checks retrieval of previously associated genes within the supplied annotations. To test generalisation further, evaluate a separate set of subsequently published genes and compare recovery with random sets matched on annotation count. Keep the GO and annotation releases fixed across comparisons.
 
@@ -479,7 +714,7 @@ This checks retrieval of previously associated genes within the supplied annotat
 | Prepare HGVS, gnomAD IDs, SpliceAI values and numeric predictor scores | `annotations.py`, `predictors.py` |
 | Calculate gene and cohort statistics and compare reports | `gene_statistics.py`, `cohort_statistics.py`, `intersections.py` |
 | Validate and apply the default or custom candidate gene rules | `gene_hit_rules.py` |
-| Compare exact HPO profiles and evaluate GO similarity | `phenotypes.py`, `go_validation.py` |
+| Score HPO profiles and evaluate HPO and GO similarity | `hpo_similarity.py`, `phenotypes.py`, `phenotype_validation.py`, `go_validation.py` |
 | Load reference annotations, chromosome data and GenCC submissions | `reference_data.py`, `gencc.py` |
 | Format cells, assemble tables, render templates and split HTML pages | `reports/formatting.py`, `tables.py`, `tooltips.py`, `html.py`, `splitting.py` |
 | Configure and export figures, draw the ideogram and generate the other plots | `plots/common.py`, `ideogram.py`, `quality_control.py`, `pathogenicity.py`, `variant_characteristics.py`, `cohort.py` |
@@ -513,8 +748,23 @@ From the repository root, run the suite with the project dependencies installed.
 
 The tests cover paired inputs, repeated invocations, genotype edge cases, offline GO fixtures, report splitting, plotting and the command line. The example files in `test_data/` are suitable for a local end-to-end run using the quickstart above.
 
-___
-### Author
-Written by Maarten van den Ancker at the University of Edinburgh. 
 
-LLM Usage Disclosure: Coding tasks were assisted by the Language Models GPT 4o, GPT 6 Luna, Claude Sonnet 4.5, and GitHub copilot. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
+### Identifier aliases
+
+Use `--aliases aliases.tsv` with `run_vase_ui.py` or `make_go_enrichments.py`.
+The first column gives the canonical identifier. Matching is case-sensitive.
+
+```tsv
+Id	aliases	type
+P12345	P23456,P34567	uniprot_id
+CENPJ	CPAP,CENP-H	gene_name
+```
+
+Gene aliases apply to workbook SYMBOL values, panels and scoring seeds.
+UniProt mappings apply to report accessions, score keys and seeds. To use an
+accession directly as a seed, list it in a uniprot_id row. Choose canonical
+IDs used by your reference data. Explicit mappings take precedence over
+ordinary gene lookups. Conflicting targets within a type, chains, duplicate
+resolved score keys and seeds matching both types cause errors.
+
+</details>
