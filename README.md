@@ -147,9 +147,7 @@ Phenotype comparisons and gene scores add columns to the per-gene workbook.
 
 ### Plots
 
-Plots are off by default (`--plots none`). Use `--plots all` to generate all available figures alongside the reports, or `--plots all --no-reports` for figures only.
-
-To generate selected workbook figures, pass `--params new-params.toml` with an `include` list under `[plots]`. See [params.toml](data/params.toml) for the available names.
+Plots are off by default (`--plots none`). Use `--plots all` to generate all available figures alongside the reports, or `--plots all --no-reports` for figures only. To generate selected workbook figures, pass `--params new-params.toml`. See [params.toml](data/params.toml) for available names and detailed instructions.
 
 
 VASE UI skips figures that lack data. It saves each selected figure in PDF, SVG and PNG with a separate `_legend.txt` file and groups them in `cohort_plots/` as shown below.
@@ -166,7 +164,7 @@ VASE UI skips figures that lack data. It saves each selected figure in PDF, SVG 
 | `cohort_visualisations.pdf` | All figures and their legends in a single PDF. |
 
 
-Detailed description of plots:
+Detailed description of plots generated:
 
 <details>
 <summary><code>quality_control/</code></summary>
@@ -280,9 +278,9 @@ With publication or thesis layouts, VASE UI combines related plots when at least
 
 </details>
 
-### MANGO
+### MANGO score
 
-Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontology (GO) annotations.
+Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontology (GO) annotations. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-Ontology-similarity) for additional details.
 
 | Output | Contents |
 | --- | --- |
@@ -290,9 +288,9 @@ Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontolog
 | `go_enrichment_scores_terms.tsv` | Weighted counts of GO terms across the training genes. |
 | `go_enrichment_scores_validation.tsv` | Rank of each training protein when its annotations are excluded from the GO term counts. |
 
-### huMAP-RWR
+### huMAP-RWR score
 
-Use `--make_humap_rwr genes.tsv` to generate huMAP-RWR scores from the hu.MAP protein interaction network.
+Use `--make_humap_rwr genes.tsv` to generate huMAP-RWR scores from the hu.MAP protein interaction network. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-scoring-and-optimisation) for additional details.
 
 | Output | Contents |
 | --- | --- |
