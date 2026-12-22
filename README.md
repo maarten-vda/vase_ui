@@ -280,7 +280,7 @@ With publication or thesis layouts, VASE UI combines related plots when at least
 
 ### MANGO score
 
-Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontology (GO) annotations. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-Ontology-similarity) for additional details.
+Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontology (GO) annotations. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-Ontology-similarity) for model details.
 
 | Output | Contents |
 | --- | --- |
@@ -290,7 +290,7 @@ Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontolog
 
 ### huMAP-RWR score
 
-Use `--make_humap_rwr genes.tsv` to generate huMAP-RWR scores from the hu.MAP protein interaction network. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-scoring-and-optimisation) for additional details.
+Use `--make_humap_rwr genes.tsv` to generate huMAP-RWR scores from the hu.MAP protein interaction network. See the [wiki page](https://github.com/maarten-vda/vase_ui/wiki/Gene-scoring-and-optimisation) for model details.
 
 | Output | Contents |
 | --- | --- |
