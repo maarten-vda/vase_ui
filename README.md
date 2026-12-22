@@ -83,11 +83,11 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ### Phenotype comparisons
 
-All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
+Phenotype comparison identifies genes where probands share similar phenotypes, based on supplied HPO terms (see [example](test_data/phenotypes.tsv)) All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--phenotype-similarity` | Compare carrier phenotypes across families. | TSV of proband IDs and Human Phenotype Ontology (HPO) IDs in either column order, optional header | No |
+| `--phenotype-similarity` | Compare carrier phenotypes across families. | TSV of proband IDs and Human Phenotype Ontology (HPO) IDs, see [example](test_data/phenotypes.tsv) | No |
 | `--phenotype-metric` | Select the similarity metric for the report. | `jaccard` (default), `ancestor_jaccard`, `simgic`, `resnik_bma`, `lin_bma` or `jiang_bma` | No |
 | `--phenotype-permutations` | Set the number of matched draws per testable gene. | Positive integer (default 10,000) | No |
 | `--phenotype-seed` | Set the random seed for matched comparisons. | Nonnegative integer (default 0) | No |
