@@ -83,7 +83,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ### Phenotype comparisons
 
-Phenotype comparison identifies genes where probands share similar phenotypes, based on supplied HPO terms (see [example](test_data/phenotypes.tsv)) All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
+Phenotype comparison identifies genes where probands share similar phenotypes, based on supplied HPO terms (see [example](test_data/phenotypes.tsv)). All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
