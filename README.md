@@ -4,14 +4,14 @@
 
 VASE UI is a program for easier viewing of genetic variants produced by [VASE](https://github.com/maarten-vda/vase), as well as the identification of novel causative genes.
 
-## Introduction
+## INTRODUCTION
 
 VASE UI pairs each VASE Excel workbook with a pedigree file and creates secure, self-enclosed HTML reports organised by family and by gene.
 You can review recurrent and de novo variants across families and use custom rules to shortlist candidate genes in an Excel workbook.
 Cohort statistics and plots summarise inheritance patterns, read depth and the distribution of variants across the genome.
 To prioritise genes for further investigation, you can compare patient phenotypes and score genes using the MANGO score derived from Gene Ontology annotations, the huMAP-RWR score derived from hu.MAP protein interaction data, and HPO term similarity between carriers of the same gene.
 
-## Installation
+## INSTALLATION
 
 Install VASE UI directly from GitHub with Python 3.10 or later and Git.
 
@@ -29,7 +29,7 @@ pip3 install . --user
 
 ### Apptainer
 
-Use Apptainer to pull the VASE UI image directly from Docker Hub.
+Use Apptainer to pull the VASE UI image directly from Docker Hub. This also downloads required data files for generating the MANGO and huMAP-RWR scores.
 
 ```bash
 apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
@@ -39,7 +39,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ### Reference files
 
-Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the desired features (See MANGO score, huMAP-RWR score, HPO similarity). Reports and plots work without these downloads.
+ For a Python installation, download only the files needed for the desired features (See MANGO score, huMAP-RWR score, HPO similarity). Reports and plots work without these downloads.
 
 | Reference file | Used for | Command-line option |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Pulling the Apptainer image automatically downloads the following reference file
 | [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
 
 
-## Usage and options
+## USAGE/OPTIONS
 
 **Required** applies to standard workbook analysis. Score generation, optimisation and workflow diagrams can run without `--input` or `--ped`. 
 
@@ -107,7 +107,7 @@ vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
     --output results
 ```
 
-Or alternatively with singularity (where reference files are automatically downloaded)
+Or alternatively with singularity (where reference files are automatically downloaded):
 ```bash
 apptainer exec --bind path/to/genes.tsv vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv --output results
 ```
@@ -125,13 +125,13 @@ apptainer exec --bind path/to/genes.tsv vase_ui --make_go_enrichments genes.tsv 
 | `--corum-complexes` | Define validation groups for a new optimisation run. | Human CORUM complex TSV | No |
 | `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise` without `genes.tsv`. | Directory containing saved optimisation results | No |
 
-## Author
+## AUTHOR
 
 Written by Maarten van den Ancker at the University of Edinburgh.
 
 LLM Usage Disclosure: Coding tasks were assisted by the Language Models GPT 4o, GPT 6 Luna, Claude Sonnet 4.5, and GitHub copilot. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
 
-## Copyright and license
+## COPYRIGHT AND LICENSE
 
 Copyright (c) 2026 Maarten van den Ancker
 
