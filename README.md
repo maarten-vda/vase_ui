@@ -303,7 +303,7 @@ For either model, supply the scores TSV in place of `genes.tsv` to reuse scores 
 
 Written by Maarten van den Ancker at the University of Edinburgh.
 
-LLM Usage Disclosure: Coding tasks and production of documentation were assisted by the Language Models GPT 4o, GPT 6 Luna, and Claude Sonnet 4.5 via GitHub copilot and Codex. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
+LLM Usage Disclosure: Coding tasks and production of documentation were assisted by the Language Models GPT 4o, GPT 6 Luna, and Claude Sonnet 4.5 via GitHub copilot, Codex, and the Claude Web Interface. All LLM outputs were verified by the author and used in accordance with the [University of Edinburgh Generative AI policy](https://information-services.ed.ac.uk/computing/communication-and-collaboration/elm/generative-ai-guidance-for-students/using-generative).
 
 ## COPYRIGHT AND LICENSE
 
