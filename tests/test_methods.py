@@ -43,7 +43,7 @@ class MethodsTests(unittest.TestCase):
         rules = self.root / "custom.rules"
         rules.write_text("[Carriers]\nn_families > 0\n[Veto]\nEXCLUDE Gene == 'TP53'\n")
         config = self.root / "my.toml"
-        config.write_text("[phenotypes]\nrandom_seed = 9\npermutations = 52\n")
+        config.write_text("[phenotypes]\nrandom_seed = 0\npermutations = 52\n")
         selected = self.root / "selected.txt"
         selected.write_text("FAM001\n")
         hpo = self.root / "hpo.tsv"
@@ -78,7 +78,7 @@ class MethodsTests(unittest.TestCase):
         config = self.root / "plots.toml"
         config.write_text('[plots]\ninclude = ["read_depth"]\n')
         self.run_analysis("--input", str(self.book), "--ped", str(self.ped), "--no-reports",
-                          "--plots", "all", "--params", str(config))
+                          "--params", str(config))
         data = json.loads(self.json.read_text())
         self.assertNotIn("rules", data)
         self.assertNotIn("cohorts", data["workbooks"][0])

@@ -33,7 +33,7 @@ Pulling the Apptainer image automatically downloads the following reference file
 | [`humap3_complex_pairs_20240929.pairsWprob`](https://humap3.proteincomplexes.org/static/downloads/humap3/humap3_complex_pairs_20240929.pairsWprob) | hu.MAP protein interactions for network scoring | `--humap FILE` |
 | [`corum_human_5.3.tsv`](https://mips.helmholtz-muenchen.de/fastapi-corum/public/file/download_current_file?file_id=human&file_format=txt) | Human CORUM protein complexes for model optimisation | `--corum-complexes FILE` |
 
-Pass `--goa`, `--go` and `--humap` directly to override individual reference paths in `--params`. Relative command-line paths start from the working directory. Omitted options keep their TOML settings or bundled defaults.
+Pass `--goa`, `--go` and `--humap` directly or set them in the custom file supplied to `--params`. If you use both, the resolved paths must match. Relative command-line paths start from the working directory. Omitted options keep their TOML settings or bundled defaults.
 
 Generate both sets of scores using downloaded references without a TOML file.
 

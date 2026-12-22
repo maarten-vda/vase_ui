@@ -24,16 +24,31 @@ class PhenotypeOptionsTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.params = self.root / "custom.toml"
 
-    def test_config_validation_and_cli_precedence(self):
+    def test_config_validation_and_matching_cli_values(self):
         self.params.write_text('[phenotypes]\nmetric = "unrecognised"\n')
         with self.assertRaisesRegex(ValueError, "phenotypes.metric"):
             load_params(self.params)
         self.params.write_text('[phenotypes]\nmetric = "simgic"\n')
         parser = cli.build_parser()
-        for options, expected in [([], "simgic"), (["--phenotype-metric", "lin_bma"], "lin_bma")]:
+        for options, expected in [([], "simgic"), (["--phenotype-metric", "simgic"], "simgic")]:
             args = parser.parse_args(["--params", str(self.params), *options])
             hp = run_vase_ui._configure(args, self.root)["phenotypes"]
             self.assertEqual(hp["metric"], expected)
+
+    def test_conflicting_phenotype_settings(self):
+        self.params.write_text('[phenotypes]\nmetric = "simgic"\npermutations = 17\nrandom_seed = 5\n')
+        for flag, value, key in [
+            ("--phenotype-metric", "lin_bma", "metric"),
+            ("--phenotype-permutations", "10000", "permutations"),
+            ("--phenotype-seed", "0", "random_seed"),
+        ]:
+            errors = StringIO()
+            with self.subTest(flag=flag), redirect_stderr(errors), self.assertRaises(SystemExit):
+                run_vase_ui.main(["--input", "study.xlsx", "--ped", "study.ped", "--output", str(self.root),
+                                  "--params", str(self.params), "--phenotype-similarity", "profiles.tsv",
+                                  flag, value])
+            self.assertIn(flag, errors.getvalue())
+            self.assertIn(f"[phenotypes].{key}", errors.getvalue())
 
     def test_comparison_requires_phenotypes_and_diagnoses_and_excludes_optimisation(self):
         parser = cli.build_parser()

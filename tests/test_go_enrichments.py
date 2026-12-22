@@ -1,6 +1,6 @@
 """Offline checks for the standalone GO score generator."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 from io import StringIO
 import json
@@ -58,6 +58,17 @@ class GoEnrichmentTests(unittest.TestCase):
             self.assertEqual(list(table), ["GO_ID", "GO_Term", "Count"])
             self.assertEqual(table.set_index("GO_ID")["Count"].to_dict(), expected)
         self.assertEqual(frame.loc[1, "C_lbl"], "['term 5']")
+
+    def test_conflicting_go_reference(self):
+        config = self.output.with_suffix(".toml")
+        config.write_text('[references]\ngo = "other.json"\n')
+        argv = ["make_go_enrichments.py", "--input", str(self.genes), "--output", str(self.output),
+                "--params", str(config), "--go", str(self.ontology)]
+        errors = StringIO()
+        with patch.object(sys, "argv", argv), redirect_stderr(errors), self.assertRaises(SystemExit):
+            go.main()
+        self.assertIn("[references].go", errors.getvalue())
+        self.assertFalse(self.output.exists())
 
     def test_all_three_scores_use_background_frequency_and_term_count(self):
         argv = [

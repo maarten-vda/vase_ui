@@ -65,7 +65,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--offline", action="store_true",
         help="Use local annotations only and skip UniProt web lookups for unmapped gene symbols",
     )
-    parser.add_argument("--params", metavar="TOML", help="Override settings in data/params.toml")
+    parser.add_argument(
+        "--params", metavar="TOML",
+        help="Override bundled defaults. Explicit CLI values must agree with this file",
+    )
     parser.add_argument("--goa", metavar="GAF.GZ", help="Override the compressed GO annotation file")
     parser.add_argument("--go", metavar="JSON", help="Override the GO ontology JSON file")
     parser.add_argument("--humap", metavar="FILE", help="Override the hu.MAP interaction pairs file")
@@ -89,12 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--ped", help="PED paths in the same order as --input (required for analysis)"
     )
     parser.add_argument(
-        "--plots", choices=("none", "all"), default="none",
-        help="Disable data plots (none, default) or generate the figures selected in params.toml (all)",
+        "--plots", choices=("none", "all"),
+        help="Disable plots (none, default) or generate all plots (all). Omit --plots when --params lists plots",
     )
     parser.add_argument(
         "--figure-style", choices=("standard", "publication", "thesis"), default="standard",
-        help="Select a figure layout. Publication and thesis add multi-panel figures with --plots all",
+        help="Select a figure layout. Publication and thesis combine related plots",
     )
     parser.add_argument(
         "--plot-programmatic-workflow", action="store_true",
@@ -103,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-reports", action="store_true",
-        help="Skip reports. Use with --plots all or --plot-programmatic-workflow",
+        help="Skip reports when generating plots or workflow diagrams",
     )
     return parser
 
@@ -133,6 +136,20 @@ def validate_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> list[tuple[str, str, str]]:
     """Validate options and pair each workbook with its PED and output prefix."""
+    if args.params:
+        from .params import has_plot_selection
+
+        try:
+            selected = has_plot_selection(args.params)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if selected:
+            if args.plots is not None:
+                parser.error(f"Choose either --plots {args.plots} or [plots].include in the --params file.")
+            args.plots = "all"
+    if args.plots is None:
+        args.plots = "none"
+
     if args.no_reports and args.plots == "none" and not args.plot_programmatic_workflow:
         parser.error("--no-reports and --plots none are mutually exclusive. Use --plots all for figures only")
 

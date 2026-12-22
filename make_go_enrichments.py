@@ -237,11 +237,11 @@ def main() -> None:
     parser.add_argument("--offline", action="store_true", help="Skip remote UniProt lookups")
     args = parser.parse_args()
     try:
-        params = load_params(args.params)
+        params = load_params(args.params, cli_args=args)
         with identifiers.using_aliases(identifiers.read_aliases(args.aliases)):
             genes = read_genes(args.input, gene_map=load_gene_map(), offline=args.offline)
-        annotations = preload_goa(args.goa or params["references"]["goa"])
-        labels = preprocess_json(args.go or params["references"]["go"])
+        annotations = preload_goa(params["references"]["goa"])
+        labels = preprocess_json(params["references"]["go"])
         count_genes = genes
         if not params["go"]["proband_scaling"]:
             count_genes = genes.drop_duplicates(subset=[2]).copy()

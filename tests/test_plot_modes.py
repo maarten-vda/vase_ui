@@ -41,14 +41,46 @@ class PlotModes(unittest.TestCase):
         config.write_text('[plots]\ninclude = ["typo"]\n')
         error = StringIO()
         with redirect_stderr(error), self.assertRaises(SystemExit):
-            self.run_cli('--params', str(config), '--plots', 'all')
+            self.run_cli('--params', str(config))
         self.assertIn('Invalid parameter plots.include', error.getvalue())
+
+    def test_plot_selection_conflicts_with_either_explicit_mode(self):
+        config = self.output / 'plots.toml'
+        config.write_text('[plots]\ninclude = ["read_depth"]\n')
+        for mode in ('none', 'all'):
+            error = StringIO()
+            with self.subTest(mode=mode), redirect_stderr(error), self.assertRaises(SystemExit) as exc:
+                self.run_cli('--plots', mode, '--params', str(config))
+            self.assertEqual(exc.exception.code, 2)
+            self.assertIn(f'Choose either --plots {mode} or [plots].include', error.getvalue())
+
+    def test_saved_defaults_do_not_enable_plots(self):
+        from vase_ui.params import has_plot_selection, load_params, write_params
+
+        config = self.output / 'saved.toml'
+        write_params(config, load_params())
+        self.assertFalse(has_plot_selection(config))
+
+    def test_implicit_plot_mode_and_unrelated_settings(self):
+        from vase_ui import cli
+        parser = cli.build_parser()
+        config = self.output / 'plots.toml'
+        for setting, flags, expected in [
+            ('top_genes = 5', [], 'none'),
+            ('top_genes = 5', ['--plots', 'all'], 'all'),
+            ('include = ["ideogram"]', [], 'all'),
+        ]:
+            with self.subTest(setting=setting, flags=flags):
+                config.write_text(f'[plots]\n{setting}\n')
+                args = parser.parse_args([*self.args, '--params', str(config), *flags])
+                cli.validate_args(parser, args)
+                self.assertEqual(args.plots, expected)
 
     def test_selected_plots_only(self):
         config = self.output / 'plots.toml'
         config.write_text('[plots]\ninclude = ["top_genes", "gene_recurrence"]\n')
         with patch.object(common, 'save_figure', side_effect=lambda fig, prefix, pdf: pdf.savefig(fig)):
-            self.run_cli('--plots', 'all', '--no-reports', '--params', str(config))
+            self.run_cli('--no-reports', '--params', str(config))
         root = self.output / 'tooltip_annotations_vase_plots'
         self.assertCountEqual([p.name for p in root.rglob('*_legend.txt')],
                               ['top_genes_legend.txt', 'gene_recurrence_legend.txt'])

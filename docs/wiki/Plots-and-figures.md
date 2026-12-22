@@ -12,7 +12,7 @@ To create just the full collection, run
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results --plots all --no-reports
 
-To limit workbook figures, uncomment the `include` list under `[plots]` in `data/params.toml` and choose names from the comments. The list applies only with `--plots all`.
+To enable selected workbook figures, use `--params new-params.toml` with an `include` list under `[plots]`. The comments in `data/params.toml` list the available names. Omit `--plots` when using the list. Both `--plots all` and `--plots none` conflict with it.
 
 VASE UI places the selected figures in `results/cohort_plots/`, with one PDF, editable SVG and 600 dpi PNG per figure and a combined `cohort_visualisations.pdf`. Each figure has a `_legend.txt` file. The combined PDF includes a numbered legend beneath each plot. Plots that lack usable data are omitted.
 
@@ -26,7 +26,7 @@ VASE UI places the selected figures in `results/cohort_plots/`, with one PDF, ed
 | `gene_discovery` | Family recurrence against distinct sites, candidate filtering, highest GO means and, when available, training terms, held-out ranks and validation curve |
 | `multi_panel` | In publication and thesis styles, combined figures for groups with at least two available plots |
 
-Use `--figure-style standard` for the default layout, `publication` for 85 mm compact and 180 mm wide figures, or `thesis` for 165 mm figures. Both print styles assemble lettered multi-panel figures with `--plots all`. The individual exports remain available.
+Use `--figure-style standard` for the default layout, `publication` for 85 mm compact and 180 mm wide figures, or `thesis` for 165 mm figures. Both print styles assemble lettered multi-panel figures when plots are enabled. The individual exports remain available.
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results \
         --plots all --figure-style thesis --undiagnosed families.txt

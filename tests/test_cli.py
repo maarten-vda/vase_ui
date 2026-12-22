@@ -145,8 +145,7 @@ class CommandLineTests(unittest.TestCase):
         result = self.run_cli(
             "--input", workbook,
             "--ped", pedigree,
-            "--output", output, "--params", config,
-            "--no-reports", "--plots", "all",
+            "--output", output, "--params", config, "--no-reports",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         expected.add("cohort v1.2_visualisations.pdf")

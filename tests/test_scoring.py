@@ -1,6 +1,6 @@
 """Offline, analytically checkable networks and end-to-end model runs."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import json
 from io import StringIO
@@ -196,7 +196,7 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual([label.get_text() for label in labels], ["Y"])
 
     @patch.object(reference_data, "load_uniprot_db", new=lambda: {})
-    def test_reference_flags_generate_scores_without_toml_and_override_custom_paths(self):
+    def test_reference_flags_generate_scores_without_toml_and_with_matching_paths(self):
         self.genes.write_text("BRCA1\nBRCA2\n")
         self.pairs.write_text("P38398\tP04637\t0.8\nP51587\tP04637\t0.3\n")
         goa = self.root / "annotations.gaf.gz"
@@ -205,9 +205,9 @@ class ScoringTests(unittest.TestCase):
                 stream.write(f"UniProtKB\t{key}\tgene\tenables\tGO:1\tref\tEXP\t\tF\n")
         ontology = self.root / "ontology.json"
         ontology.write_text('{"graphs":[]}')
-        self.config.write_text('[references]\ngoa="missing"\ngo="missing"\nhumap="missing"\n')
+        self.config.write_text('[references]\ngoa="annotations.gaf.gz"\ngo="ontology.json"\nhumap="network.pairsWprob"\n')
         refs = {"goa": str(goa), "go": str(ontology), "humap": str(self.pairs)}
-        for name, extra in (("direct", []), ("override", ["--params", str(self.config)])):
+        for name, extra in (("direct", []), ("matching", ["--params", str(self.config)])):
             output = self.root / name
             run_vase_ui.main([
                 "--offline", "--output", str(output), "--make_go_enrichments", str(self.genes),
@@ -218,6 +218,17 @@ class ScoringTests(unittest.TestCase):
                              {k: str(Path(v).resolve()) for k, v in refs.items()})
             for filename in ("go_enrichment_scores.tsv", "humap_scores.tsv"):
                 self.assertTrue((output / filename).is_file())
+
+    def test_conflicting_reference_flags(self):
+        self.config.write_text('[references]\ngoa="a"\ngo="b"\nhumap="c"\n')
+        errors = StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit):
+            run_vase_ui.main(["--params", str(self.config), "--output", str(self.root),
+                              "--make_go_enrichments", str(self.genes), "--goa", "other.gaf",
+                              "--go", "other.json", "--humap", "other.pairs"])
+        for key in ("goa", "go", "humap"):
+            self.assertIn(f"[references].{key}", errors.getvalue())
+        self.assertFalse((self.root / "analysis_params.toml").exists())
 
     def test_both_models_nested_run_then_reuse_without_references(self):
         data = Path(run_vase_ui.__file__).parent / "test_data"

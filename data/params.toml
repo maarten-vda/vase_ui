@@ -1,5 +1,7 @@
 # Override individual settings with --params /path/to/new_params.toml. Relative reference paths
 # in a custom file are resolved beside that file.
+# If you also pass a reference or phenotype setting on the command line,
+# its value must match the custom file. Omit keys you want to set at runtime.
 [references]
 humap = "humap3_complex_pairs_20240929.pairsWprob"
 goa = "goa_human.gaf.gz"
@@ -34,9 +36,9 @@ max_html_file_size_bytes = 20000000
 
 [plots]
 # Data plots are off by default. Run with --plots all for all available figures.
-# To limit workbook plots, uncomment the next line and edit the names.
+# In a custom file passed to --params, uncomment and edit this line to enable selected plots.
 # include = ["ideogram", "read_depth"]
-# You can also set include under [plots] in a separate --params file.
+# When include is set, omit --plots. Both --plots none and --plots all conflict with this list.
 # Print layouts combine selected figures when at least two related panels are available.
 # Available names by folder
 # quality_control / read_depth, genotype_quality, allele_balance, depth_vs_balance, qual

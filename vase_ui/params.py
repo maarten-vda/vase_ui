@@ -68,22 +68,59 @@ def _merge(defaults, custom, section=""):
         raise ValueError(f"Expected a TOML table for {section}")
     for key, value in custom.items():
         name = f"{section}.{key}" if section else key
-        if key not in defaults:
+        # Leave optional plot selections out of snapshots unless explicitly supplied.
+        if key not in defaults and name != "plots.include":
             raise ValueError(f"Unknown parameter {name}")
-        if isinstance(defaults[key], dict):
+        if isinstance(defaults.get(key), dict):
             _merge(defaults[key], value, name)
         else:
             defaults[key] = value
 
 
-def load_params(path=None):
+def _read_overrides(path):
+    with Path(path).open("rb") as stream:
+        return tomllib.load(stream)
+
+
+def has_plot_selection(path):
+    plots = _read_overrides(path).get("plots")
+    return isinstance(plots, dict) and "include" in plots
+
+
+# Each entry maps a command-line option to its TOML section and key.
+CLI_SETTINGS = {
+    "--goa": ("references", "goa"),
+    "--go": ("references", "go"),
+    "--humap": ("references", "humap"),
+    "--phenotype-metric": ("phenotypes", "metric"),
+    "--phenotype-permutations": ("phenotypes", "permutations"),
+    "--phenotype-seed": ("phenotypes", "random_seed"),
+}
+
+
+def _apply_cli_settings(params, custom, args):
+    conflicts = []
+    for flag, (section, key) in CLI_SETTINGS.items():
+        value = getattr(args, flag[2:].replace("-", "_"), None)
+        if value is None:
+            continue
+        if section == "references":
+            value = str(Path(value).resolve())
+        configured = params[section][key]
+        if key in custom.get(section, {}) and value != configured:
+            conflicts.append(f"{flag} {value!r} conflicts with [{section}].{key} = {configured!r}")
+        else:
+            params[section][key] = value
+    if conflicts:
+        raise ValueError(". ".join(conflicts) + ". Choose one source or use matching values in --params and on the command line.")
+
+
+def load_params(path=None, *, cli_args=None):
     with (DATA_DIR / "params.toml").open("rb") as stream:
         params = tomllib.load(stream)
-    params["plots"].setdefault("include", sorted(PLOT_NAMES))
     custom = {}
     if path:
-        with Path(path).open("rb") as stream:
-            custom = tomllib.load(stream)
+        custom = _read_overrides(path)
         _merge(params, custom)
     for section, settings in params.items():
         for key, value in settings.items():
@@ -96,6 +133,8 @@ def load_params(path=None):
     for key, value in params["references"].items():
         base = Path(path).resolve().parent if key in custom.get("references", {}) else DATA_DIR
         params["references"][key] = str((base / value).resolve())
+    if cli_args is not None:
+        _apply_cli_settings(params, custom, cli_args)
     return params
 
 

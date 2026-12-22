@@ -154,18 +154,7 @@ def _score_inputs(args, directory, params, methods=None):
 
 
 def _configure(args, directory, methods=None):
-    params = load_params(args.params)
-    for key in ("goa", "go", "humap"):
-        path = getattr(args, key)
-        if path is not None:
-            params["references"][key] = str(Path(path).resolve())
-    phenotype = params["phenotypes"]
-    if args.phenotype_metric:
-        phenotype["metric"] = args.phenotype_metric
-    if args.phenotype_permutations is not None:
-        phenotype["permutations"] = args.phenotype_permutations
-    if args.phenotype_seed is not None:
-        phenotype["random_seed"] = args.phenotype_seed
+    params = load_params(args.params, cli_args=args)
     if args.optimise is not None:
         from vase_ui.optimise import optimise
         if args.optimise:

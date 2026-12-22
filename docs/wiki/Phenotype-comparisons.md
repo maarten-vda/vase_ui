@@ -19,7 +19,7 @@ For each gene, VASE UI compares unordered pairs of affected carriers from **diff
 
 ### Selecting a similarity metric
 
-Set `metric` under `[phenotypes]` in `data/params.toml` or a custom `--params` file. A command-line override such as `--phenotype-metric lin_bma` takes precedence. The same metric applies to the observed scores, permutations and pair worksheet. The shared terms worksheet always lists exact input annotations.
+Set `metric` under `[phenotypes]` in `data/params.toml` or a custom `--params` file. You can also pass `--phenotype-metric lin_bma`. The metric, permutation count and seed must agree if supplied both on the command line and in a custom file. The same metric applies to the observed scores, permutations and pair worksheet. The shared terms worksheet always lists exact input annotations.
 
 | Metric | Calculation |
 | --- | --- |

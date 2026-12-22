@@ -67,17 +67,18 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 | `--panel-filter` | Filter reports and plots for genes in --panel. Requires `--panel`. | None | No |
 | `--undiagnosed` | Highlight undiagnosed probands in reports and generate separate statistics for only undiagnosed probands in the per-gene output. | Text file with one proband ID per line | No |
 | `--gene-hit-rules` | Replace the [default filtering rules](data/default_candidate_genes.rules) in the identification of candidate causative genes. | Candidate gene rules file | No |
-| `--params` | Override selected settings or reference paths in [params.toml](data/params.toml). These parameters influence the generation and optimisation of the phenotype comparison and gene scoring, figure generation, and report generation. | TOML file | No |
+| `--params` | Override selected settings or reference paths in [params.toml](data/params.toml). These parameters influence the generation and optimisation of the phenotype comparison and gene scoring, figure generation, and report generation. Some parameters may be specified with arguments as well, if the same parameter is specified in `params.toml` and an argument, they must agree otherwise the program will throw an error message. Only options that differ from the defaults must be specified. | TOML file | No |
 | `--gencc` | Annotate whether genes in per-gene output are known to be causative. | GenCC submissions TSV | No |
 | `--offline` | Skip UniProt web lookups for unmapped gene symbols. | None | No |
+
 
 ### Reports and figures
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--plots` | Generate the figures selected in [params.toml](data/params.toml) and a combined PDF with `all`. | `none` (default) or `all` | No |
-| `--figure-style` | Select the layout. Publication and thesis layouts add multi-panel figures with `--plots all`. | `standard` (default), `publication` or `thesis` | No |
-| `--no-reports` | Skip reports. Use with `--plots all` or `--plot-programmatic-workflow`. | None | No |
+| `--plots` | Generate all available figures or disable plots. Omit this flag when `--params` lists plots. | `none` (default) or `all` | No |
+| `--figure-style` | Select the layout. Publication and thesis layouts combine related figures when plots are enabled. | `standard` (default), `publication` or `thesis` | No |
+| `--no-reports` | Skip reports when generating plots or workflow diagrams. | None | No |
 | `--methods-report` | Write `analysis_manifest.json` and `methods_report.md`. These files detail a technical record of the image used, and a description of analysis methodology. | None | No |
 | `--plot-programmatic-workflow` | Generate diagrams of the overall workflow and role of specific scripts. | None | No |
 
@@ -148,12 +149,8 @@ Phenotype comparisons and gene scores add columns to the per-gene workbook.
 
 Plots are off by default (`--plots none`). Use `--plots all` to generate all available figures alongside the reports, or `--plots all --no-reports` for figures only.
 
-To choose individual workbook plots, uncomment `include` under `[plots]` in [data/params.toml](data/params.toml) and edit the list of names. You can also save a separate file such as `plots.toml` and run with `--plots all --params plots.toml`.
+To generate selected workbook figures, pass `--params new-params.toml` with an `include` list under `[plots]`. See [params.toml](data/params.toml) for the available names.
 
-```toml
-[plots]
-include = ["allele_balance", "top_genes"]
-```
 
 VASE UI skips figures that lack data. It saves each selected figure in PDF, SVG and PNG with a separate `_legend.txt` file and groups them in `cohort_plots/` as shown below.
 
