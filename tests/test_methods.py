@@ -76,7 +76,7 @@ class MethodsTests(unittest.TestCase):
 
     def test_plots_only_ignores_unused_inputs_and_tracks_exports(self):
         self.run_analysis("--input", str(self.book), "--ped", str(self.ped), "--no-reports",
-                          "--go_scores", "unused.tsv")
+                          "--make_go_enrichments", "unused.tsv")
         data = json.loads(self.json.read_text())
         self.assertNotIn("rules", data)
         self.assertNotIn("cohorts", data["workbooks"][0])

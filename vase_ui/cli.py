@@ -81,7 +81,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Tune both models on GENES, or tune the models selected by --make_*")
     parser.add_argument("--make_humap_rwr", metavar="INPUT_TSV",
                         help="Generate hu.MAP diffusion scores from genes with optional counts or reuse scores")
-    parser.add_argument("--go_scores", help="Path to an existing GO enrichment scores TSV file")
     parser.add_argument(
         "--make_go_enrichments", metavar="INPUT_TSV",
         help="Generate GO scores from genes with optional counts or reuse a GO scores TSV",
@@ -162,25 +161,22 @@ def validate_args(
     if args.gene_hit_rules is not None and args.no_reports:
         parser.error("--gene-hit-rules requires the per-gene workbook, omit --no-reports")
 
-    if args.go_scores and args.make_go_enrichments:
-        parser.error("--go_scores and --make_go_enrichments cannot be used together")
-
     if args.corum_complexes and (args.optimise is None or args.optimise_use_cached is not None):
         parser.error("--corum-complexes requires a new --optimise run")
     if args.optimise_use_cached is not None:
-        if (args.optimise != "" or args.input or args.ped or args.params or args.go_scores
+        if (args.optimise != "" or args.input or args.ped or args.params
                 or args.goa or args.go or args.humap
                 or args.make_go_enrichments or args.make_humap_rwr or args.plots == "none"):
             parser.error("--optimise-use-cached FOLDER requires bare --optimise with plots enabled and no new inputs")
         return []
     if args.optimise is not None:
-        if args.go_scores or (args.optimise and (args.make_go_enrichments or args.make_humap_rwr)):
+        if args.optimise and (args.make_go_enrichments or args.make_humap_rwr):
             parser.error("Use --optimise GENES for both models or --optimise with --make_* gene lists")
         if not (args.optimise or args.make_go_enrichments or args.make_humap_rwr):
             parser.error("--optimise requires a gene list or --make_* inputs")
 
     if args.plot_programmatic_workflow and args.input is None and args.ped is None:
-        if (args.plots == "all" or args.panel or args.undiagnosed or args.go_scores
+        if (args.plots == "all" or args.panel or args.undiagnosed
                 or args.make_go_enrichments or args.make_humap_rwr or args.optimise is not None
                 or args.phenotype_similarity or args.gene_hit_rules is not None
                 or args.gencc is not None):

@@ -122,7 +122,7 @@ def _write_report(
 
 def _score_inputs(args, directory, params, methods=None):
     """Read scores once and only use term counts and folds accompanying those scores."""
-    go_path = args.go_scores
+    go_path = None
     genes = args.make_go_enrichments
     if genes and loader.is_score_file(genes, "go"):
         go_path, genes = genes, None

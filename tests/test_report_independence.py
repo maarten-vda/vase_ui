@@ -257,7 +257,7 @@ class ReportIndependenceTests(unittest.TestCase):
         ):
             self.run_cli(
                 "plots", ["second", "first"], "--no-reports",
-                "--go_scores", "missing.tsv", "--undiagnosed", "missing.txt",
+                "--make_go_enrichments", "missing.tsv", "--undiagnosed", "missing.txt",
                 "--panel", str(panel), "--panel-filter", plots="basic",
             )
         self.assertEqual(plot.call_count, 2)
@@ -317,7 +317,7 @@ class ReportIndependenceTests(unittest.TestCase):
             "U1\t0.25\t0.5\t0.75\nUX\t0.75\t0.75\t0.75\n",
             encoding="utf-8",
         )
-        scored = self.run_cli("scored", ["first"], "--go_scores", str(scores))
+        scored = self.run_cli("scored", ["first"], "--make_go_enrichments", str(scores))
         plain = self.run_cli("plain", ["first"])
         go_label = (
             r'<span class="stat-number">([^<]+)</span>\s*'

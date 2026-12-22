@@ -106,7 +106,7 @@ class DiscoveryPlotTests(unittest.TestCase):
                 run_vase_ui.main([
                     "--input", str(data / "tooltip_annotations_vase.xlsx"), "--ped",
                     str(data / "tooltip_annotations.ped"), "--offline", "--output", tmp,
-                    "--plots", "all", "--no-reports", "--go_scores", str(scores), "--figure-style", "thesis",
+                    "--plots", "all", "--no-reports", "--make_go_enrichments", str(scores), "--figure-style", "thesis",
                 ])
             root = Path(tmp) / "tooltip_annotations_vase_plots"
             self.assertTrue((root / "multi_panel/go_validation_legend.txt").is_file())

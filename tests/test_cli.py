@@ -45,7 +45,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn(f"usage: {ENTRY_POINT.name}", result.stdout)
         for option in (
             "--input", "--ped", "--output", "--panel", "--panel-filter",
-            "--undiagnosed", "--go_scores", "--make_go_enrichments",
+            "--undiagnosed", "--make_go_enrichments",
             "--plots", "--no-reports", "--plot-programmatic-workflow",
             "--phenotype-similarity", "--figure-style", "--gene-hit-rules",
             "--phenotype-metric", "--compare-phenotype-metrics", "--diagnoses",
@@ -75,10 +75,7 @@ class CommandLineTests(unittest.TestCase):
             ((*paths, "--phenotype-permutations", "40"), "require --phenotype-similarity"),
             ((*paths, "--panel_path", "genes.txt"), "unrecognized arguments: --panel_path"),
             ((*paths, "--panel-path", "genes.txt"), "unrecognized arguments: --panel-path"),
-            (
-                (*paths, "--go_scores", "go.tsv", "--make_go_enrichments", "genes.tsv"),
-                "--go_scores and --make_go_enrichments cannot be used together",
-            ),
+            ((*paths, "--go_scores", "go.tsv"), "unrecognized arguments: --go_scores"),
         ]
         for args, message in cases:
             with self.subTest(args=args):

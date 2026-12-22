@@ -14,10 +14,10 @@ $$\large W_{GO\_term} = \frac{Scaled\ Count(GO\_term)}{Background\ Freq(GO\_term
 
 ## Using GO scores
 
-If you already have a GO similarity TSV, supply it with `--go_scores` or `--make_go_enrichments`.
+If you already have a GO similarity TSV, supply it with `--make_go_enrichments`.
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
-        --output results --go_scores go_scores.tsv
+        --output results --make_go_enrichments go_scores.tsv
 
 To generate scores, prepare `gene_counts.tsv` with a gene symbol and the number of probands for whom that gene is causative on each line. Separate the fields with a tab and omit the header.
 
@@ -33,7 +33,7 @@ The Docker image includes the human GO annotations and ontology. For local Pytho
     wget -P data https://current.geneontology.org/annotations/goa_human.gaf.gz
     wget -P data https://purl.obolibrary.org/obo/go.json
 
-Use `--make_go_enrichments` to save `go_enrichment_scores.tsv` in the output directory. All input workbooks in the same run use this file. You can reuse it in later runs with `--go_scores`.
+When you pass a gene list to `--make_go_enrichments`, VASE UI saves `go_enrichment_scores.tsv` in the output directory. All workbooks in the run share these scores. To reuse them in a later run, pass the saved TSV to the same option.
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
         --output results --make_go_enrichments gene_counts.tsv
@@ -46,7 +46,7 @@ To generate only the scores, run the standalone script. Its `--output` argument 
 
 By default the workbook and HTML average the three normalised aspect scores, including recorded zeroes. For example, 0, 0.6 and 0.9 give 0.5. Previously the workbook returned 0 whenever any component was zero. Missing accessions or missing components leave the mean unavailable. HTML rounds to two decimal places. Generated aspect scores use the minimum rank in tied groups divided by the number of background accessions, so a raw zero can have a small positive percentile.
 
-Both generation commands also write `<scores-stem>_terms.tsv` and `<scores-stem>_validation.tsv`. Keep these files together with the corresponding scores when using `--go_scores`. The term table sums the selected training weights once per distinct term per accession. The GAF reader retains the first non-comment record and excludes negated (`NOT`) relationships. Regenerate scores to apply these corrections to earlier analyses.
+Both generation commands also write `<scores-stem>_terms.tsv` and `<scores-stem>_validation.tsv`. Keep these files alongside the corresponding scores when reusing them. The term table sums the selected training weights once per distinct term per accession. The GAF reader retains the first non-comment record and excludes negated (`NOT`) relationships. Regenerate scores to apply these corrections to earlier analyses.
 
 Each validation fold removes a training gene's entire UniProt accession, including duplicate rows and aliases. VASE UI recomputes term weights, background scores and aspect percentiles using the remaining training genes. It ranks the held-out accession by mean GO score against the background after excluding remaining training accessions. The output records the candidate count, best and worst positions within a tie, midpoint rank as a percentage from the top, number of annotations and status. Genes without annotations and folds with no remaining training genes are reported separately and excluded from the curve.
 
