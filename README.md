@@ -6,10 +6,10 @@ VASE UI is a program for easier viewing of genetic variants produced by [VASE](h
 
 ## Introduction
 
-VASE UI pairs each VASE Excel workbook with a pedigree file and creates HTML reports organised by family and by gene.
+VASE UI pairs each VASE Excel workbook with a pedigree file and creates secure, self-enclosed HTML reports organised by family and by gene.
 You can review recurrent and de novo variants across families and use custom rules to shortlist candidate genes in an Excel workbook.
 Cohort statistics and plots summarise inheritance patterns, read depth and the distribution of variants across the genome.
-To prioritise genes for further investigation, you can compare patient phenotypes and score genes using Gene Ontology annotations and hu.MAP protein interactions.
+To prioritise genes for further investigation, you can compare patient phenotypes and score genes using the MANGO score derived from Gene Ontology annotations, the huMAP-RWR score derived from hu.MAP protein interaction data, and HPO term similarity between carriers of the same gene.
 
 ## Installation
 
@@ -39,7 +39,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ### Reference files
 
-Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the features you use. Basic reports and plots work without these downloads.
+Pulling the Apptainer image automatically downloads the following reference files as part of the image. For a Python installation, download only the files needed for the desired features (See MANGO score, huMAP-RWR score, HPO similarity). Reports and plots work without these downloads.
 
 | Reference file | Used for | Command-line option |
 | --- | --- | --- |
@@ -52,24 +52,24 @@ Pulling the Apptainer image automatically downloads the following reference file
 
 ## Usage and options
 
-**Required** applies to standard workbook analysis. Score generation, optimisation and workflow diagrams can run without `--input` or `--ped`. A dash in **Input** means the flag takes no value.
+**Required** applies to standard workbook analysis. Score generation, optimisation and workflow diagrams can run without `--input` or `--ped`. 
 
 ### Inputs and annotations
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `-h`, `--help` | Show usage and exit. | — | No |
+| `-h`, `--help` | Show usage and exit. | None | No |
 | `--input` | VASE reports to analyse. | One or more comma-separated VASE Excel paths with distinct filename stems | Yes |
 | `--ped` | Determine family pedigrees. | Comma-separated PED paths, one per workbook in the same order as --input | Yes |
 | `--output` | Output directory. | Directory path (default is current directory). Directory is created if it does not already exist | No |
 | `--aliases` | Map alternative gene symbols and UniProt IDs to canonical identifiers. | TSV with columns `Id`, `aliases` and `type` | No |
 | `--panel` | Highlight panel genes in the per-gene output. | Text file with one gene symbol per line | No |
-| `--panel-filter` | Filter reports and plots for genes in --panel. Requires `--panel`. | — | No |
+| `--panel-filter` | Filter reports and plots for genes in --panel. Requires `--panel`. | None | No |
 | `--undiagnosed` | Highlight undiagnosed probands in reports and generate separate statistics for only undiagnosed probands in the per-gene output. | Text file with one proband ID per line | No |
 | `--gene-hit-rules` | Replace the [default filtering rules](data/default_candidate_genes.rules) in the identification of candidate causative genes. | Candidate gene rules file | No |
 | `--params` | Override selected settings or reference paths in [params.toml](data/params.toml). These parameters influence the generation and optimisation of the phenotype comparison and gene scoring, figure generation, and report generation. | TOML file | No |
 | `--gencc` | Annotate whether genes in per-gene output are known to be causative. | GenCC submissions TSV | No |
-| `--offline` | Skip UniProt web lookups for unmapped gene symbols. | — | No |
+| `--offline` | Skip UniProt web lookups for unmapped gene symbols. | None | No |
 
 ### Reports and figures
 
@@ -77,9 +77,9 @@ Pulling the Apptainer image automatically downloads the following reference file
 | --- | --- | --- | --- |
 | `--plots` | Disable plots, draw density and read depth, or add cohort figures and a combined PDF. | `none`, `basic` (default) or `all` | No |
 | `--figure-style` | Select the layout. Publication and thesis layouts add multi-panel figures with `--plots all`. | `standard` (default), `publication` or `thesis` | No |
-| `--no-reports` | Skip HTML, Excel and TSV report generation, only generate figures. | — | No |
-| `--methods-report` | Write `analysis_manifest.json` and `methods_report.md`. These files detail a technical record of the image used, and a description of analysis methodology. | — | No |
-| `--plot-programmatic-workflow` | Generate diagrams of the overall workflow and role of specific scripts. | — | No |
+| `--no-reports` | Skip HTML, Excel and TSV report generation, only generate figures. | None | No |
+| `--methods-report` | Write `analysis_manifest.json` and `methods_report.md`. These files detail a technical record of the image used, and a description of analysis methodology. | None | No |
+| `--plot-programmatic-workflow` | Generate diagrams of the overall workflow and role of specific scripts. | None | No |
 
 ### Phenotype comparisons
 
@@ -91,7 +91,7 @@ All phenotype options require `--phenotype-similarity`. For benchmarking, use `-
 | `--phenotype-metric` | Select the similarity metric for the report. | `jaccard` (default), `ancestor_jaccard`, `simgic`, `resnik_bma`, `lin_bma` or `jiang_bma` | No |
 | `--phenotype-permutations` | Set the number of matched draws per testable gene. | Positive integer (default 10,000) | No |
 | `--phenotype-seed` | Set the random seed for matched comparisons. | Nonnegative integer (default 0) | No |
-| `--compare-phenotype-metrics` | Benchmark all six metrics against known diagnoses. Use this option to determine optimal parameters for phenotype comparison on a cohort where some members have diagnoses. `--diagnoses` is required with this option. | — | No |
+| `--compare-phenotype-metrics` | Benchmark all six metrics against known diagnoses. Use this option to determine optimal parameters for phenotype comparison on a cohort where some members have diagnoses. `--diagnoses` is required with this option. | None | No |
 | `--diagnoses` | Identify known diagnoses for benchmarking. `--compare-phenotype-metrics` is required with this option. | TSV of proband IDs and causative genes | No |
 
 ### Gene scoring and optimisation
@@ -112,19 +112,18 @@ Or alternatively with singularity (where reference files are automatically downl
 apptainer exec --bind path/to/genes.tsv vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv --output results
 ```
 
-Genes.tsv contains a list of annotated genes optionally followed by a proband count to weight GO similarity and HuMap-RWR models by occurence in a cohort. 
+`genes.tsv` contains a list of annotated genes optionally followed by a proband count to weight GO similarity and HuMap-RWR models by occurence in a cohort. 
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
 | `--goa` | Map proteins to GO terms for scoring and optimisation. | Gzip-compressed GO annotation file (`.gaf.gz`) | No |
 | `--go` | Label terms in generated GO scores. | GO ontology JSON file | No |
 | `--humap` | Define the network for scoring and optimisation. | hu.MAP interaction pairs file | No |
-| `--go_scores` | Load existing GO scores. Cannot be combined with `--make_go_enrichments`. | GO scores TSV | No |
-| `--make_go_enrichments` | Generate or reuse GO scores. | Gene list or saved GO scores TSV | No |
-| `--make_humap_rwr` | Generate or reuse hu.MAP network scores. | Gene list or saved hu.MAP scores TSV | No |
-| `--optimise` | Tune both models, or omit the list to tune only the models selected by the generation options. | Optional gene list | No |
+| `--make_go_enrichments` | Generate or reuse GO scores. | `genes.tsv` or saved GO scores TSV | No |
+| `--make_humap_rwr` | Generate or reuse hu.MAP network scores. | `genes.tsv` or saved hu.MAP scores TSV | No |
+| `--optimise` | Tune both models, or omit the list to tune only the models selected by the generation options. | `genes.tsv` (optional) | No |
 | `--corum-complexes` | Define validation groups for a new optimisation run. | Human CORUM complex TSV | No |
-| `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise` without a gene list. | Directory containing saved optimisation results | No |
+| `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise` without `genes.tsv`. | Directory containing saved optimisation results | No |
 
 ## Author
 
