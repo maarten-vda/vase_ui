@@ -62,7 +62,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 | `--input` | VASE reports to analyse. | One or more comma-separated VASE Excel paths with distinct filename stems | Yes |
 | `--ped` | Determine family pedigrees. | Comma-separated PED paths, one per workbook in the same order as --input | Yes |
 | `--output` | Output directory. | Directory path (default is current directory). Directory is created if it does not already exist | No |
-| `--aliases` | Map alternative gene symbols and UniProt IDs to canonical identifiers. | TSV with columns `Id`, `aliases` and `type` | No |
+| `--aliases` | Map alternative gene symbols and UniProt IDs to canonical identifiers. | TSV with columns `Id`, `aliases` and `type`. See [illustrative example](test_data/aliases.tsv) | No |
 | `--panel` | Highlight panel genes in the per-gene output. | Text file with one gene symbol per line | No |
 | `--panel-filter` | Filter reports and plots for genes in --panel. Requires `--panel`. | None | No |
 | `--undiagnosed` | Highlight undiagnosed probands in reports and generate separate statistics for only undiagnosed probands in the per-gene output. | Text file with one proband ID per line | No |
