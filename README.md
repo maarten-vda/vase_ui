@@ -52,7 +52,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ## USAGE/OPTIONS
 
-**Required** applies to standard workbook analysis. Score generation, optimisation and workflow diagrams can run without `--input` or `--ped`. 
+**Required** applies to standard workbook analysis. Score generation or optimisation and workflow diagrams can run without `--input` or `--ped`. 
 
 ### Inputs and annotations
 
@@ -109,10 +109,13 @@ vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv \
 
 Or alternatively with singularity (where reference files are automatically downloaded):
 ```bash
-apptainer exec --bind path/to/genes.tsv vase_ui --make_go_enrichments genes.tsv --make_humap_rwr genes.tsv --output results
+apptainer exec --bind path/to/genes.tsv vase_ui \
+    --make_go_enrichments genes.tsv \
+    --make_humap_rwr genes.tsv \
+    --output results
 ```
 
-`genes.tsv` contains a list of annotated genes optionally followed by a proband count to weight GO similarity and HuMap-RWR models by occurence in a cohort. 
+The [example `genes.tsv`](test_data/genes.tsv) lists one human gene symbol per line, followed by a tab and an illustrative proband count. Omit the header. To give each mapped protein equal weight in both GO and hu.MAP scoring, omit the count column from every row.
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
@@ -678,10 +681,10 @@ If you already have a GO similarity TSV, supply it with `--go_scores` or `--make
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped \
         --output results --go_scores go_scores.tsv
 
-To generate scores, prepare `gene_counts.tsv` with a gene symbol and the number of probands for whom that gene is causative on each line. Separate the fields with a tab and omit the header.
+To generate weighted scores, prepare `gene_counts.tsv` with a gene symbol and the number of probands for whom that gene is causative on each line. Separate the fields with a tab and omit the header. The first four rows of the [example file](test_data/genes.tsv) show the format.
 
 ```
-ATP1A	45
+ATP1A1	45
 DDX11	22
 TTN	12
 OBSCN	1
