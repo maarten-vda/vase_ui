@@ -84,7 +84,7 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 ### Phenotype comparisons
 
-Phenotype comparison identifies genes where probands share similar phenotypes, based on supplied HPO terms (see [example](test_data/phenotypes.tsv)). All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together.
+Phenotype comparison identifies genes where probands share similar phenotypes, based on supplied HPO terms (see [example](test_data/phenotypes.tsv) input). All phenotype options require `--phenotype-similarity`. For benchmarking, use `--compare-phenotype-metrics` and `--diagnoses` together (see [example](test_data/diagnoses.tsv) input).
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ Phenotype comparison identifies genes where probands share similar phenotypes, b
 | `--phenotype-permutations` | Set the number of matched draws per testable gene. | Positive integer (default 10,000) | No |
 | `--phenotype-seed` | Set the random seed for matched comparisons. | Nonnegative integer (default 0) | No |
 | `--compare-phenotype-metrics` | Benchmark all six metrics against known diagnoses. Use this option to determine optimal parameters for phenotype comparison on a cohort where some members have diagnoses. `--diagnoses` is required with this option. | None | No |
-| `--diagnoses` | Identify known diagnoses for benchmarking. `--compare-phenotype-metrics` is required with this option. | TSV of proband IDs and causative genes | No |
+| `--diagnoses` | Identify known diagnoses for benchmarking. `--compare-phenotype-metrics` is required with this option. | TSV of proband IDs and causative genes, see [example](test_data/diagnoses.tsv) | No |
 
 ### Gene scoring and optimisation
 
@@ -116,7 +116,7 @@ apptainer exec --bind path/to/genes.tsv vase_ui \
     --output results
 ```
 
-[`genes.tsv`](test_data/genes.tsv) contains one gene symbol per line, optionally followed by a proband count to weight MANGO and huMAP-RWR scores by occurence in a cohort. 
+`genes.tsv` contains one gene symbol per line, optionally followed by a proband count to weight MANGO and huMAP-RWR scores by occurence in a cohort. See [example](test_data/genes.tsv).
 
 
 | Option | Purpose | Input | Required |
