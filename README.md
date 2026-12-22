@@ -115,7 +115,7 @@ apptainer exec --bind path/to/genes.tsv vase_ui \
     --output results
 ```
 
-The [example `genes.tsv`](test_data/genes.tsv) lists one human gene symbol per line, followed by a tab and an illustrative proband count. Omit the header. To give each mapped protein equal weight in both GO and hu.MAP scoring, omit the count column from every row.
+The example [`genes.tsv`](test_data/genes.tsv) lists one human gene symbol per line, followed by a tab and an illustrative proband count. Omit the header. To give each mapped protein equal weight in both GO and hu.MAP scoring, omit the count column from every row.
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
