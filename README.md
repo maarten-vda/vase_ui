@@ -96,6 +96,8 @@ All phenotype options require `--phenotype-similarity`. For benchmarking, use `-
 
 ### Gene scoring and optimisation
 
+VASE UI contains two models to identify potential causative genes. The MANGO score is based on Gene Ontology labels and can identify genes in relevant biological processes, and the HuMap-RWR score is based on hu.MAP interaction data collated from several large scale AP-MS experiments. Model structure and optimisation details are found on the wiki. 
+
 To generate both sets of scores using downloaded references without a TOML file, run:
 
 ```bash
