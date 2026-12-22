@@ -312,21 +312,19 @@ def _run(parser, args, report_paths, methods):
                 methods.workbook(report, ped_file)
 
             prepared = None
-            if args.plots != "none":
-                extras = None
-                if args.plots == "all":
-                    from vase_ui.plots.discovery import discovery_figures
+            if args.plots == "all":
+                from vase_ui.plots.discovery import discovery_figures
 
-                    extras = discovery_figures(report, terms, validation, humap_validation)
-                    if diagnoses is not None:
-                        from vase_ui.plots.discovery import phenotype_figures
+                extras = discovery_figures(report, terms, validation, humap_validation)
+                if diagnoses is not None:
+                    from vase_ui.plots.discovery import phenotype_figures
 
-                        prepared = report.families.copy()
-                        try:
-                            data = _compare_for_plots(report, prepared)
-                        except (OSError, ValueError) as error:
-                            parser.error(str(error))
-                        extras = chain(extras, phenotype_figures(data))
+                    prepared = report.families.copy()
+                    try:
+                        data = _compare_for_plots(report, prepared)
+                    except (OSError, ValueError) as error:
+                        parser.error(str(error))
+                    extras = chain(extras, phenotype_figures(data))
                 plots = generate_plots(
                     report.families, report.probands, report.output_prefix, args.plots,
                     figure_style=args.figure_style, extra_figures=extras, plot_params=params["plots"],

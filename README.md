@@ -75,9 +75,9 @@ apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui -
 
 | Option | Purpose | Input | Required |
 | --- | --- | --- | --- |
-| `--plots` | Disable plots, draw density and read depth, or add cohort figures and a combined PDF. | `none`, `basic` (default) or `all` | No |
+| `--plots` | Generate the figures selected in [params.toml](data/params.toml) and a combined PDF with `all`. | `none` (default) or `all` | No |
 | `--figure-style` | Select the layout. Publication and thesis layouts add multi-panel figures with `--plots all`. | `standard` (default), `publication` or `thesis` | No |
-| `--no-reports` | Skip HTML, Excel and TSV report generation, only generate figures. | None | No |
+| `--no-reports` | Skip reports. Use with `--plots all` or `--plot-programmatic-workflow`. | None | No |
 | `--methods-report` | Write `analysis_manifest.json` and `methods_report.md`. These files detail a technical record of the image used, and a description of analysis methodology. | None | No |
 | `--plot-programmatic-workflow` | Generate diagrams of the overall workflow and role of specific scripts. | None | No |
 
@@ -127,7 +127,7 @@ apptainer exec --bind path/to/genes.tsv vase_ui \
 | `--make_humap_rwr` | Generate or reuse hu.MAP network scores. | `genes.tsv` or saved hu.MAP scores TSV | No |
 | `--optimise` | Tune both models, or omit the list to tune only the models selected by the generation options. | `genes.tsv` (optional) | No |
 | `--corum-complexes` | Define validation groups for a new optimisation run. | Human CORUM complex TSV | No |
-| `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise` without `genes.tsv`. | Directory containing saved optimisation results | No |
+| `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise --plots all` without `genes.tsv`. | Directory containing saved optimisation results | No |
 
 ## OUTPUTS
 
@@ -141,15 +141,21 @@ VASE UI writes results to the directory specified by `--output` (default is the 
 | `cohort_per_gene.html` | Secure variant viewer HTML file organised per gene. If there are many genes covered in the input, this file is split into different chunks, and chunks can easily be navigated between with the gene selector dropdown. |
 | `cohort_per_gene.xlsx` | Variant counts for each gene, a shortlist of candidate genes and a summary of the filtering rules. |
 | `cohort_stats.tsv` | Proband and family counts, family structures and variant counts by zygosity, recurrence and de novo status. |
-| Figures (PDF, SVG and PNG) | Genome-wide variant density and read depth distribution where data are available. |
 
 Phenotype comparisons and gene scores add columns to the per-gene workbook.
 
 ### Plots
 
-By default, VASE UI saves `cohort_ideogram` and `cohort_read_depth` alongside the reports. Each figure is available in PDF, SVG and PNG with a separate `_legend.txt` file. Figures are omitted where data are unavailable.
+Plots are off by default (`--plots none`). Use `--plots all` to generate all available figures alongside the reports, or `--plots all --no-reports` for figures only.
 
-With `--plots all`, VASE UI groups the figures in `cohort_plots/` as shown below.
+To choose individual workbook plots, uncomment `include` under `[plots]` in [data/params.toml](data/params.toml) and edit the list of names. You can also save a separate file such as `plots.toml` and run with `--plots all --params plots.toml`.
+
+```toml
+[plots]
+include = ["allele_balance", "top_genes"]
+```
+
+VASE UI skips figures that lack data. It saves each selected figure in PDF, SVG and PNG with a separate `_legend.txt` file and groups them in `cohort_plots/` as shown below.
 
 | Output | Contents |
 | --- | --- |
@@ -161,6 +167,9 @@ With `--plots all`, VASE UI groups the figures in `cohort_plots/` as shown below
 | `gene_discovery/` | Gene recurrence, candidate filtering, phenotype comparisons, gene rankings and model validation. |
 | `multi_panel/` | Related plots combined into a single figure with `--figure-style publication` or `--figure-style thesis`. |
 | `cohort_visualisations.pdf` | All figures and their legends in a single PDF. |
+
+
+Detailed description of plots:
 
 <details>
 <summary><code>quality_control/</code></summary>

@@ -1,4 +1,4 @@
-# Override individual settings with --params PATH. Relative reference paths
+# Override individual settings with --params /path/to/new_params.toml. Relative reference paths
 # in a custom file are resolved beside that file.
 [references]
 humap = "humap3_complex_pairs_20240929.pairsWprob"
@@ -33,6 +33,24 @@ recovery_thresholds = [1, 5, 10]
 max_html_file_size_bytes = 20000000
 
 [plots]
+# Data plots are off by default. Run with --plots all for all available figures.
+# To limit workbook plots, uncomment the next line and edit the names.
+# include = ["ideogram", "read_depth"]
+# You can also set include under [plots] in a separate --params file.
+# Print layouts combine selected figures when at least two related panels are available.
+# Available names by folder
+# quality_control / read_depth, genotype_quality, allele_balance, depth_vs_balance, qual
+# variant_characteristics / ideogram, variant_type, substitutions, indel_length, zygosity,
+#     consequence, impact, inheritance, clin_sig
+# pathogenicity / cadd_phred, alphamissense, revel, spliceai, esm1b, varity_r, sift,
+#     polyphen, loeuf, pli, predictor_correlation
+# population_frequency / gnomad_exomes, gnomad_genomes
+# cohort_statistics / variants_per_proband, recurrence, top_genes, inheritance_by_proband,
+#     annotation_completeness
+# gene_discovery / gene_recurrence, candidate_filtering, go_top_terms, go_top_genes,
+#     humap_top_genes, go_held_out_genes, go_validation_curve, humap_held_out_genes,
+#     humap_validation_curve, phenotype_recovery, phenotype_ranks, phenotype_enrichment
+
 top_genes = 15
 top_held_out_genes = 15
 top_go_terms = 10

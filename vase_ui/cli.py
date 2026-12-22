@@ -76,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--corum-complexes", metavar="TSV",
                         help="Override the human CORUM complex table for optimisation")
     parser.add_argument("--optimise-use-cached", metavar="FOLDER",
-                        help="With bare --optimise, redraw saved results without fitting models")
+                        help="With bare --optimise and --plots all, redraw saved results without fitting models")
     parser.add_argument("--optimise", nargs="?", const="", metavar="GENES",
                         help="Tune both models on GENES, or tune the models selected by --make_*")
     parser.add_argument("--make_humap_rwr", metavar="INPUT_TSV",
@@ -89,9 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--ped", help="PED paths in the same order as --input (required for analysis)"
     )
     parser.add_argument(
-        "--plots", choices=("none", "basic", "all"), default="basic",
-        help="none disables data plots, basic draws density and read depth (default), "
-             "all adds cohort figures and a combined PDF",
+        "--plots", choices=("none", "all"), default="none",
+        help="Disable data plots (none, default) or generate the figures selected in params.toml (all)",
     )
     parser.add_argument(
         "--figure-style", choices=("standard", "publication", "thesis"), default="standard",
@@ -104,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-reports", action="store_true",
-        help="Generate figures only, skipping HTML, Excel and TSV reports",
+        help="Skip reports. Use with --plots all or --plot-programmatic-workflow",
     )
     return parser
 
@@ -135,7 +134,7 @@ def validate_args(
 ) -> list[tuple[str, str, str]]:
     """Validate options and pair each workbook with its PED and output prefix."""
     if args.no_reports and args.plots == "none" and not args.plot_programmatic_workflow:
-        parser.error("--no-reports and --plots none are mutually exclusive")
+        parser.error("--no-reports and --plots none are mutually exclusive. Use --plots all for figures only")
 
     if args.panel_filter and not args.panel:
         parser.error("--panel-filter requires --panel PATH")
@@ -167,7 +166,7 @@ def validate_args(
         if (args.optimise != "" or args.input or args.ped or args.params
                 or args.goa or args.go or args.humap
                 or args.make_go_enrichments or args.make_humap_rwr or args.plots == "none"):
-            parser.error("--optimise-use-cached FOLDER requires bare --optimise with plots enabled and no new inputs")
+            parser.error("--optimise-use-cached FOLDER requires bare --optimise with --plots all and no new inputs")
         return []
     if args.optimise is not None:
         if args.optimise and (args.make_go_enrichments or args.make_humap_rwr):

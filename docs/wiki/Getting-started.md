@@ -19,7 +19,7 @@ Run the supplied example from the repository root.
     vase_ui --input test_data/tooltip_annotations_vase.xlsx \
         --ped test_data/tooltip_annotations.ped --output results --offline
 
-Open `results/tooltip_annotations_vase_report.html` in a browser. The same directory contains the per-gene HTML report, Excel workbook, cohort TSV and both basic figures.
+Open `results/tooltip_annotations_vase_report.html` in a browser. The same directory contains the per-gene HTML report, Excel workbook and cohort TSV. Add `--plots all` to generate figures.
 
 ## Optional reference data for Python installations
 

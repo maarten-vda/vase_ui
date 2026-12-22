@@ -201,7 +201,7 @@ def plots(a):
          "Map counts to a square-root colour scale.",
          "Report the mitochondrial total separately.")
     fork(a, 582, 621, color=TEAL, join=True)
-    band(a, 24, 621, 972, "basic and all    •    save_figure() exports each available plot    •    basic returns here", TEAL)
+    band(a, 24, 621, 972, "--plots all    •    save_figure() exports selected figures with available data", TEAL)
     down(a, 510, 661, 689)
     node(a, 24, 689, 972, 83, TEAL, "plots/cohort.py", "additional_figures",
          "With --plots all, generate_plots() has already requested detailed calls and opened figure_book().",

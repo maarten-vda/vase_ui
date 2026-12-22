@@ -155,6 +155,7 @@ class PlotCollectionTests(unittest.TestCase):
             generate_plots({'F': rows.iloc[:0]}, ['P1'], prefix, 'all', export=export)
             export.assert_not_called()
             self.assertFalse(list(Path(folder).iterdir()))
-            generate_plots({'F': rows}, ['P1'], prefix, 'basic', export=export)
+            generate_plots({'F': rows}, ['P1'], prefix, 'all', export=export,
+                           plot_params={'include': ['ideogram', 'read_depth'], 'ideogram_bin_bp': 1000000})
             export.assert_called_once()
-            self.assertEqual(export.call_args.args[1:], (f'{prefix}_ideogram', None))
+            self.assertEqual(Path(export.call_args.args[1]).name, 'sample_ideogram')

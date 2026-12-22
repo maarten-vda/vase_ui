@@ -51,19 +51,19 @@ Tune both models on a shared training file, or specify one model with a generati
     python run_vase_ui.py --optimise --make_humap_rwr genes.tsv --output tuning_humap
     python run_vase_ui.py --optimise --make_go_enrichments genes.tsv --output tuning_go
 
-Each model directory includes a vector `optimisation.pdf` and a 300 dpi `optimisation.png` unless you specify `--plots none`. Panel A shows eligible settings from the final cross-validation search. Look up trial IDs in `parameter_search.tsv`. Panel B estimates performance on held-out outer folds, pooling accessions with equal weight. The faint lines show individual folds. The random baseline is the expected recovery under random ranking.
+Each model directory includes a vector `optimisation.pdf` and a 300 dpi `optimisation.png` with `--plots all`. Panel A shows eligible settings from the final cross-validation search. Look up trial IDs in `parameter_search.tsv`. Panel B estimates performance on held-out outer folds, pooling accessions with equal weight. The faint lines show individual folds. The random baseline is the expected recovery under random ranking.
 
 The accompanying `parameter_sensitivity.pdf` and `.png` show every parameter pair. Each cell averages full-panel cross-validation scores over eligible combinations of the remaining parameters. A dash means no eligible combination. Convergence failures can change the mix of settings contributing to each mean. Use `parameter_search.tsv` to inspect individual trials.
 
 Optimisation automatically writes `methods_report.md` and `analysis_manifest.json`. The default comparator uses the starting model settings, including any `--params` overrides. In `paired_performance.tsv` each row compares the same outer test fold under those settings and the winner selected using only that fold’s training data. The corresponding figure connects each pair and shows pooled recovery against the expected random diagonal. Folds with a nonconvergent baseline are flagged and excluded from paired plots.
 
-Each model’s `rank_changes.tsv` lists input gene symbols, including unmatched genes with missing ranks. Aliases share one accession-level evaluation. Positive gains mean better ranks after tuning. The rank change figure highlights gains outside Q1 − 1.5 × IQR or Q3 + 1.5 × IQR and labels up to five extreme gains and losses each. These are descriptive flags, not significance tests. Both figures are exported as PDF and PNG unless `--plots none` is set.
+Each model’s `rank_changes.tsv` lists input gene symbols, including unmatched genes with missing ranks. Aliases share one accession-level evaluation. Positive gains mean better ranks after tuning. The rank change figure highlights gains outside Q1 − 1.5 × IQR or Q3 + 1.5 × IQR and labels up to five extreme gains and losses each. These are descriptive flags, not significance tests. Both figures are exported as PDF and PNG with `--plots all`.
 
 The pooled recovery curves show pointwise 95% bootstrap intervals from 1,000 accession resamples using the optimisation seed. Both paired curves use the same draws. Intervals describe held-out accessions conditional on the fitted models and do not capture refitting or split variability. `default_vs_optimised.tsv` pools matched accessions and reports optimised minus default. Lower median rank percentiles are better. Each model's `parameter_stability.tsv` and heatmap compare inner-search winners across outer folds with the full-panel winner. Match counts exclude the final column. Fixed settings always match, and ties follow grid order.
 
 To redraw all five figures per model and rebuild the stability and comparison tables without scoring or downloading references, run
 
-    python run_vase_ui.py --optimise --optimise-use-cached tuning
+    python run_vase_ui.py --optimise --plots all --optimise-use-cached tuning
 
 This reads the saved TOML, summary and model TSVs, including rank changes and paired performance. It writes to `tuning/regenerated/` by default. Use `--output PATH` for another destination. The original methods report and manifest describe the fitting run. A run with `--plots none` also saves the tables needed for regeneration.
 

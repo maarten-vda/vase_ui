@@ -40,7 +40,7 @@ def carrier_calls(
 ) -> CarrierCalls:
     """Keep one call per proband and variant, using the last usable value of each measure.
 
-    Basic plots need only depth. Detailed plots also combine gene and model
+    The depth histogram needs only depth. Detailed plots also combine gene and model
     labels across transcripts and retain quality, zygosity and allele balance.
     """
     calls: CarrierCalls = {}

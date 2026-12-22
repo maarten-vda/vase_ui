@@ -2,19 +2,19 @@
 
 | Options | Outputs per input |
 | --- | --- |
-| `--plots none` | Reports only |
-| `--plots basic` (default) | Reports, genome density and read depth |
+| `--plots none` (default) | Reports only |
 | `--plots all` | Reports and the full figure collection |
-| `--no-reports` | Genome density and read depth only |
 | `--plots all --no-reports` | Full figure collection only |
 
-All data analyses require a workbook and PED. Plots use transcript rows after optional panel filtering and checks for mismatched ALT annotations. Full plots can use GO scores and undiagnosed family IDs even with `--no-reports`. Basic plots alone skip these inputs.
+All data analyses require a workbook and PED. Plots use transcript rows after optional panel filtering and checks for mismatched ALT annotations. Full plots can use GO scores and undiagnosed family IDs even with `--no-reports`.
 
 To create just the full collection, run
 
     python run_vase_ui.py --input cohort.xlsx --ped cohort.ped --output results --plots all --no-reports
 
-Basic mode writes figures beside the reports. Full mode places all available figures in `results/cohort_plots/`, with one PDF, editable SVG and 600 dpi PNG per figure and a combined `cohort_visualisations.pdf`. Each figure has a `_legend.txt` file. The combined PDF includes a numbered legend beneath each plot. Plots that lack usable data are omitted.
+To limit workbook figures, uncomment the `include` list under `[plots]` in `data/params.toml` and choose names from the comments. The list applies only with `--plots all`.
+
+VASE UI places the selected figures in `results/cohort_plots/`, with one PDF, editable SVG and 600 dpi PNG per figure and a combined `cohort_visualisations.pdf`. Each figure has a `_legend.txt` file. The combined PDF includes a numbered legend beneath each plot. Plots that lack usable data are omitted.
 
 | Folder | Figures |
 | --- | --- |

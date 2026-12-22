@@ -13,10 +13,31 @@ from .hpo_similarity import METRICS
 from .reference_data import DATA_DIR
 
 
+CARRIER_PLOTS = {
+    "genotype_quality", "allele_balance", "depth_vs_balance", "zygosity",
+    "variants_per_proband", "recurrence", "top_genes", "inheritance_by_proband",
+}
+VARIANT_PLOTS = {
+    "variant_type", "substitutions", "indel_length", "consequence", "impact", "inheritance",
+    "clin_sig", "qual", "cadd_phred", "alphamissense", "revel", "spliceai", "esm1b", "varity_r",
+    "sift", "polyphen", "loeuf", "pli", "predictor_correlation", "gnomad_exomes",
+    "gnomad_genomes", "annotation_completeness",
+}
+DISCOVERY_PLOTS = {
+    "gene_recurrence", "candidate_filtering", "go_top_terms", "go_top_genes",
+    "humap_top_genes", "go_held_out_genes", "go_validation_curve", "humap_held_out_genes",
+    "humap_validation_curve", "phenotype_recovery", "phenotype_ranks", "phenotype_enrichment",
+}
+PLOT_NAMES = {"ideogram", "read_depth"} | CARRIER_PLOTS | VARIANT_PLOTS | DISCOVERY_PLOTS
+
+
 def _valid(name, value):
     def number(x):
         return type(x) in (float, int) and math.isfinite(x)
 
+    if name == "include":
+        return (isinstance(value, list) and bool(value)
+                and all(isinstance(x, str) and x in PLOT_NAMES for x in value))
     if name == "proband_scaling":
         return type(value) is bool
     if name == "aspect_weights":
@@ -58,6 +79,7 @@ def _merge(defaults, custom, section=""):
 def load_params(path=None):
     with (DATA_DIR / "params.toml").open("rb") as stream:
         params = tomllib.load(stream)
+    params["plots"].setdefault("include", sorted(PLOT_NAMES))
     custom = {}
     if path:
         with Path(path).open("rb") as stream:

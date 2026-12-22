@@ -1,10 +1,8 @@
-VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/maarten-vda/vase) to HTML reports for ease of clinical interpretation. By default, each input produces the following reports and figures.
+VASE UI is used to convert Excel variant reports produced by [VASE](https://github.com/maarten-vda/vase) to HTML reports for ease of clinical interpretation. By default, each input produces the following reports.
 1. Per-family report: Variants in the input VASE report organised by family ID, which is the same structure as the VASE excel reports.
 2. Per-gene report: Variants in the input VASE report organised by gene. This allows quick searching of variants in a gene of interest across a cohort.
 3. The per-gene workbook `<input-stem>_per_gene.xlsx` lists variant counts for each gene, including recurrent, de novo and ClinVar pathogenic variants.
 4. Cohort statistics: `<input-stem>_stats.tsv` with proband and family structure counts, total and de novo variant counts, variant counts by zygosity, recurrent variant counts, and compound heterozygous probands. De novo counts include variants carried by a proband whose two parents are present in the corresponding family sheet and have reference genotypes. Family structures count parents only when their samples are columns in the corresponding family sheet. Scaled counts count each site once per proband. For recurrence, the unit is a carried ALT allele observed in at least two families. The scaled recurrence count sums the number of distinct probands carrying each recurrent allele.
-5. Genome-wide density figure in PDF, SVG and PNG for reports with valid variant coordinates.
-6. Read depth histogram in PDF, SVG and 600 dpi PNG when carrier depths are available.
 
 ## Reading the per-gene workbook
 

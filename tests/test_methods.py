@@ -74,15 +74,18 @@ class MethodsTests(unittest.TestCase):
         for sensitive in ("TEST_PROBAND", "FAM001", "HP:0000001", str(self.root), str(self.data.parent)):
             self.assertNotIn(sensitive, self.md.read_text() + self.json.read_text())
 
-    def test_plots_only_ignores_unused_inputs_and_tracks_exports(self):
+    def test_plots_only_tracks_selected_exports(self):
+        config = self.root / "plots.toml"
+        config.write_text('[plots]\ninclude = ["read_depth"]\n')
         self.run_analysis("--input", str(self.book), "--ped", str(self.ped), "--no-reports",
-                          "--make_go_enrichments", "unused.tsv")
+                          "--plots", "all", "--params", str(config))
         data = json.loads(self.json.read_text())
         self.assertNotIn("rules", data)
         self.assertNotIn("cohorts", data["workbooks"][0])
         self.assertEqual(data["models"], {})
         self.assertEqual({item["name"] for item in data["outputs"]},
-                         {p.name for p in self.out.iterdir() if p not in {self.md, self.json}})
+                         {p.relative_to(self.out).as_posix() for p in self.out.rglob("*")
+                          if p.is_file() and p not in {self.md, self.json}})
 
     def test_failed_run_never_publishes_a_manifest(self):
         with self.assertRaises(SystemExit):

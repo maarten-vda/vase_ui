@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from ..params import CARRIER_PLOTS, PLOT_NAMES, VARIANT_PLOTS
 from .common import CHAR, COHORT, COLORS, VARIANT, categories, histogram, panel
 from .pathogenicity import SCORES, score_figures, score_table
 from .quality_control import CarrierCalls, quality_figures
@@ -107,7 +108,11 @@ def additional_figures(
     dfs: Mapping[str, pd.DataFrame], calls: CarrierCalls, probands: Collection[str], plot_params=None,
 ) -> Iterator[tuple[str, str, Figure | None]]:
     """Yield one figure at a time in the order used by the combined PDF."""
-    yield from carrier_figures(dfs, calls, probands)
+    selected = set((plot_params or {}).get("include", PLOT_NAMES))
+    if selected & CARRIER_PLOTS:
+        yield from carrier_figures(dfs, calls, probands)
+    if not selected & VARIANT_PLOTS:
+        return
 
     # Avoid concatenating sparse family-specific sample columns.
     wanted = {s.lower() for aliases in SCORES.values() for s in aliases}

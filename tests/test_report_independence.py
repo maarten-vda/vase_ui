@@ -246,26 +246,24 @@ class ReportIndependenceTests(unittest.TestCase):
         self.assertEqual(list(genes)[:4], ["Gene", "full_name", "gene_length", "in_panel"])
         self.assertTrue(genes.empty)
 
-    def test_plots_only_pairs_probands_and_skips_report_inputs(self):
+    def test_plots_only_pairs_probands_and_skips_report_grouping(self):
         panel = self.root / "genes.txt"
         panel.write_text("BOTH\n", encoding="utf-8")
         with (
             patch.object(report, "generate_plots") as plot,
-            patch.object(loader, "load_go_scores", side_effect=AssertionError),
             patch.object(loader, "group_variants", side_effect=AssertionError),
             patch.object(report, "get_gene_variant_sets", side_effect=AssertionError),
         ):
             self.run_cli(
                 "plots", ["second", "first"], "--no-reports",
-                "--make_go_enrichments", "missing.tsv", "--undiagnosed", "missing.txt",
-                "--panel", str(panel), "--panel-filter", plots="basic",
+                "--panel", str(panel), "--panel-filter", plots="all",
             )
         self.assertEqual(plot.call_count, 2)
         for call, name, family, proband in zip(
             plot.call_args_list, ["second", "first"], ["F2", "F1"], ["P2", "P1"], strict=True
         ):
             sheets, probands, prefix, mode = call.args
-            self.assertEqual((prefix, mode), (self.root / "plots" / name, "basic"))
+            self.assertEqual((prefix, mode), (self.root / "plots" / name, "all"))
             self.assertEqual(probands, {proband})
             self.assertEqual(list(sheets), [family])
             self.assertEqual(sheets[family]["SYMBOL"].tolist(), ["BOTH"])

@@ -60,16 +60,16 @@ class CommandLineTests(unittest.TestCase):
             (("--plot-programmatic-workflow", "--input", "one.xlsx"), "required: --ped"),
             (("--plot-programmatic-workflow", "--ped", "one.ped"), "required: --input"),
             (("--plot-programmatic-workflow", "--plots", "all"), "require both --input and --ped"),
-            ((*paths, "--plots", "unknown"), "invalid choice"),
+            ((*paths, "--plots", "basic"), "invalid choice"),
             (("--input", "a.xlsx,b.xlsx", "--ped", "a.ped,"), "--ped must be a comma-separated list"),
             (("--input", "one/a.xlsx,two/a.xlsx", "--ped", "a,b"), "duplicate output names"),
             ((*paths, "--panel"), "argument --panel: expected one argument"),
             ((*paths, "--panel-filter"), "--panel-filter requires --panel"),
-            ((*paths, "--gene-hit-rules", "missing.rules", "--no-reports"), "--gene-hit-rules requires"),
+            ((*paths, "--gene-hit-rules", "missing.rules", "--no-reports", "--plots", "all"), "--gene-hit-rules requires"),
             (("--plot-programmatic-workflow", "--gene-hit-rules", "x.rules"), "require both --input and --ped"),
             ((*paths, "--gene-hit-rules", "missing.rules"), "missing.rules"),
             ((*paths, "--gencc", "missing.tsv"), "missing.tsv"),
-            ((*paths, "--gencc", "missing.tsv", "--no-reports"), "--gencc requires"),
+            ((*paths, "--gencc", "missing.tsv", "--no-reports", "--plots", "all"), "--gencc requires"),
             ((*paths, "--phenotype-seed", "-1"), "--phenotype-seed nonnegative"),
             ((*paths, "--phenotype-permutations", "0"), "--phenotype-permutations must be positive"),
             ((*paths, "--phenotype-permutations", "40"), "require --phenotype-similarity"),
@@ -120,7 +120,7 @@ class CommandLineTests(unittest.TestCase):
         result = self.run_cli(
             "--input", "missing workbook.xlsx",
             "--ped", DATA / "tooltip_annotations.ped",
-            "--no-reports",
+            "--no-reports", "--plots", "all",
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Could not load input report: missing workbook.xlsx", result.stderr)
@@ -133,6 +133,8 @@ class CommandLineTests(unittest.TestCase):
         pedigree = inputs / "sample details.ped"
         shutil.copyfile(DATA / "tooltip_annotations_vase.xlsx", self.cwd / workbook)
         shutil.copyfile(DATA / "tooltip_annotations.ped", self.cwd / pedigree)
+        config = self.cwd / "plots.toml"
+        config.write_text('[plots]\ninclude = ["ideogram", "read_depth"]\n')
         expected = {
             f"cohort v1.2_{figure}.{extension}"
             for figure in ("ideogram", "read_depth")
@@ -143,8 +145,10 @@ class CommandLineTests(unittest.TestCase):
         result = self.run_cli(
             "--input", workbook,
             "--ped", pedigree,
-            "--output", output,
-            "--no-reports",
+            "--output", output, "--params", config,
+            "--no-reports", "--plots", "all",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({path.name for path in (self.cwd / output).iterdir()}, expected)
+        expected.add("cohort v1.2_visualisations.pdf")
+        root = self.cwd / output / "cohort v1.2_plots"
+        self.assertEqual({path.name for path in root.rglob("*") if path.is_file()}, expected)

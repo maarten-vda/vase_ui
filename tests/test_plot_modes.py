@@ -33,13 +33,27 @@ class PlotModes(unittest.TestCase):
         self.assertEqual(exc.exception.code, 2)
         self.assertIn('mutually exclusive', error.getvalue())
 
-    def test_default_plots_only(self):
-        with patch.object(report.annotations, 'prepare_annotations', side_effect=AssertionError):
-            self.run_cli('--no-reports')
-        self.assertEqual({p.name for p in self.output.iterdir()},
-                         {f'tooltip_annotations_vase_{name}{suffix}'
-                          for name in ('ideogram', 'read_depth')
-                          for suffix in ('.svg', '.pdf', '.png', '_legend.txt')})
+    def test_default_runs_only_reports(self):
+        self.check_reports_only()
+
+    def test_unknown_plot_rejected(self):
+        config = self.output / 'plots.toml'
+        config.write_text('[plots]\ninclude = ["typo"]\n')
+        error = StringIO()
+        with redirect_stderr(error), self.assertRaises(SystemExit):
+            self.run_cli('--params', str(config), '--plots', 'all')
+        self.assertIn('Invalid parameter plots.include', error.getvalue())
+
+    def test_selected_plots_only(self):
+        config = self.output / 'plots.toml'
+        config.write_text('[plots]\ninclude = ["top_genes", "gene_recurrence"]\n')
+        with patch.object(common, 'save_figure', side_effect=lambda fig, prefix, pdf: pdf.savefig(fig)):
+            self.run_cli('--plots', 'all', '--no-reports', '--params', str(config))
+        root = self.output / 'tooltip_annotations_vase_plots'
+        self.assertCountEqual([p.name for p in root.rglob('*_legend.txt')],
+                              ['top_genes_legend.txt', 'gene_recurrence_legend.txt'])
+        book = (root / 'tooltip_annotations_vase_visualisations.pdf').read_bytes()
+        self.assertEqual(len(re.findall(rb'/Type /Page\b', book)), 2)
 
     def test_workflow_is_generated_once_across_workbooks(self):
         with patch('vase_ui.plots.workflow.write_workflow_pdf') as workflow, \
@@ -55,10 +69,13 @@ class PlotModes(unittest.TestCase):
         self.assertEqual(plots.call_count, 2)
 
     def test_none_runs_only_reports(self):
+        self.check_reports_only("--plots", "none")
+
+    def check_reports_only(self, *options):
         with patch.object(report, 'generate_plots', side_effect=AssertionError), \
              patch.object(reference_data, 'load_gene_map', return_value={'TP53': 'P04637'}), \
              patch.object(reference_data, 'load_uniprot_db', return_value={}):
-            self.run_cli('--plots', 'none')
+            self.run_cli(*options)
         self.assertCountEqual([p.suffix for p in self.output.iterdir()], ['.xlsx', '.html', '.html', '.tsv'])
 
     def test_complete_book(self):

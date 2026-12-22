@@ -247,10 +247,10 @@ class ScoringTests(unittest.TestCase):
         with (patch.object(reference_data, "load_uniprot_db", return_value={}), redirect_stdout(StringIO())):
             figures = self.root / "figures"
             run_vase_ui.main(["--offline", "--corum-complexes", str(corum), "--params", str(self.config), "--optimise",
-                              str(self.genes), "--output", str(figures)])
+                              str(self.genes), "--plots", "all", "--output", str(figures)])
             self.assertIn("Nested cross-validation", (figures / "methods_report.md").read_text())
             with patch("vase_ui.optimise.nested_cv", side_effect=AssertionError("Unexpected fitting")):
-                run_vase_ui.main(["--optimise", "--optimise-use-cached", str(figures)])
+                run_vase_ui.main(["--optimise", "--plots", "all", "--optimise-use-cached", str(figures)])
             self.assertTrue((figures / "optimisation_figure_guide.md").is_file())
             coverage = pd.read_csv(figures / "gene_coverage.tsv", sep="\t").set_index("resource")
             self.assertEqual(coverage.present.to_dict(), {"GO_MF": 4, "GO_BP": 0, "GO_CC": 0,
