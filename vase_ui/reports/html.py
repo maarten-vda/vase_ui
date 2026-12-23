@@ -99,6 +99,16 @@ def generate_per_view_header(
         else:
             n_recurrent_undiagnosed = per_gene_undiag_df_line["n_recurrent"].iloc[0]
         mean_go_enrichment = _mean_go_enrichment(per_gene_df_line)
+        mango = ""
+        if "mean_go_enrichment_norm" in per_gene_df_line:
+            value = per_gene_df_line["mean_go_enrichment_norm"].iloc[0]
+            label = "No data" if pd.isna(value) else f"{value:.3f}"
+            seed = per_gene_df_line.iloc[0].get("mango_is_seed")
+            if pd.notna(seed) and seed:
+                label += " (seed)"
+            mango = f"""<div class="grid-item" title="Weighted mean ranked across the GO background. Seeds were used for training.">
+            <span class="stat-number">{label}</span><span class="stat-label">MANGO percentile</span>
+            </div>"""
         humap = ""
         if "humap_score_norm" in per_gene_df_line:
             row = per_gene_df_line.iloc[0]
@@ -139,6 +149,7 @@ def generate_per_view_header(
         <span class="stat-number">{mean_go_enrichment}</span>
         <span class="stat-label">Mean GO Enrichment Score</span>
         </div>
+        {mango}
         {humap}
     </section>"""
 

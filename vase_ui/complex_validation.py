@@ -136,12 +136,15 @@ in this release and does not establish that a protein acts alone.
 ## What each figure can show
 
 * **optimisation** shows the full-panel parameter search and the recovery of
-  unseen outer-fold accessions. Trial ID is a lookup key, not a continuous parameter.
+  unseen outer-fold accessions. Trial IDs are local to each search.
   Partial AUC rewards early retrieval. The diagonal gives expected random recovery.
+  MANGO component curves use the combined model's selected settings and the same
+  candidates. See recovery.tsv for cutoffs across the full ranking.
 * **parameter_sensitivity** shows how average inner-validation performance varies
-  across pairs of settings. Other eligible settings are averaged. Missing trials
-  can change those averages. For RWR compare mean_iterations in parameter_search.tsv
-  at otherwise identical settings to assess the cost of tighter tolerance.
+  across pairs of initial grid settings. Only round zero contributes, so the
+  extra trials near promising settings do not skew these averages. Missing
+  trials can change the averages. For RWR, mean_iterations in parameter_search.tsv
+  records the cost of converged fits at the fixed solver accuracy.
   Compare proband scaling on and off with other parameters held fixed to assess
   the effect of frequent diagnoses. Equal accession weights still allow several
   proteins from one complex to contribute. A one-column panel cannot distinguish

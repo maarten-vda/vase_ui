@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from ..gene_statistics import gene_carriers
-from ..go_validation import mean_go_score, recovery_curve
+from ..go_validation import ASPECT_NAMES, aspect_folds, mean_go_score, recovery_curve
 from ..models import VaseReport
 from ..reference_data import load_gene_map
 from . import common
@@ -131,6 +131,8 @@ def _ranked_genes(report, genes, scores, *, humap=False):
             if rows.at[key, "humap_is_seed"]:
                 continue
             mean = rows.at[key, "humap_score_norm"]
+        elif "mean_go_enrichment_norm" in rows:
+            mean = rows.at[key, "mean_go_enrichment_norm"]
         elif "mean_go_enrichment" in rows:
             mean = rows.at[key, "mean_go_enrichment"]
         else:
@@ -157,12 +159,17 @@ def held_out_genes(evaluated, limit, label):
 
 
 def validation_curve(evaluated, thresholds, label):
-    cutoffs = np.arange(101)
+    cutoffs = np.unique(np.r_[np.arange(101), thresholds])
     recovery = recovery_curve(evaluated, cutoffs)
     values = recovery_curve(evaluated, np.asarray(thresholds))
     note = "   ·   ".join(f"Top {k:g}% recovered {v:.1f}%" for k, v in zip(thresholds, values))
+    if len(thresholds) > 3:
+        note = "Markers show recovery at the configured candidate cutoffs"
     fig, ax = common.panel("Leave-one-gene-out validation", note)
     ax.plot(cutoffs, recovery, color=common.TEAL, lw=2, label=label)
+    ax.scatter(thresholds, values, color=common.TEAL, s=12)
+    for aspect, folds in aspect_folds(evaluated):
+        ax.plot(cutoffs, recovery_curve(folds, cutoffs), lw=1.4, ls="--", label=ASPECT_NAMES[aspect])
     ax.plot([0, 100], [0, 100], color=common.SPINE_COLOR, ls="--", label="Random ranking")
     ax.set(xlim=(0, 100), ylim=(0, 100), xlabel="Top fraction of candidates reviewed (%)",
            ylabel="Held-out genes recovered (%)")
@@ -202,13 +209,13 @@ def discovery_figures(report: VaseReport, terms: pd.DataFrame | None, validation
     means = _ranked_genes(report, carriers, options.go_scores)
     if means:
         group = f"{len(means):,} scored gene{'s' if len(means) != 1 else ''} in the report"
+        label = "MANGO percentile" if "mean_go_enrichment_norm" in options.go_scores else "Mean GO enrichment"
         fig = _ranked_bars(means[:top_count], "Genes with the highest GO similarity",
-                           f"{group}   ·   Ranked by mean percentile",
-                           "Mean GO enrichment", fractional=True)
+                           group, label, fractional=True)
         yield folder, "go_top_genes", fig, (
-            f"Highest mean GO scores among {group}. "
-            "The mean uses the configured weights for molecular function, process and component "
-            "percentiles. Training genes may appear in this ranking."
+            f"{label} among {group}. The MANGO percentile ranks the weighted mean of molecular "
+            "function, biological process and cellular component percentiles over the GO background. "
+            "Training genes may appear in this ranking."
         )
     if terms is not None and not terms.empty:
         top = terms.nlargest(plots["top_go_terms"], "Count")

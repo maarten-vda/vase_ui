@@ -78,6 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--corum-complexes", metavar="TSV",
                         help="Override the human CORUM complex table for optimisation")
+    parser.add_argument("--optimise-mango-aspect-weights", nargs="?", const="", metavar="GENES",
+                        help="Refine relative F/P/C weights during --optimise, or give GENES to tune MANGO alone")
+    parser.add_argument("--optimise-humap-rwr-convergence", metavar="GENES",
+                        help="Measure hu.MAP convergence and held-out ranking sensitivity")
     parser.add_argument("--optimise-use-cached", metavar="FOLDER",
                         help="With bare --optimise and --plots all, redraw saved results without fitting models")
     parser.add_argument("--optimise", nargs="?", const="", metavar="GENES",
@@ -162,6 +166,16 @@ def validate_args(
     if ((args.phenotype_permutations is not None and args.phenotype_permutations < 1)
             or (args.phenotype_seed is not None and args.phenotype_seed < 0)):
         parser.error("--phenotype-permutations must be positive and --phenotype-seed nonnegative")
+    if args.optimise_mango_aspect_weights is not None:
+        if args.optimise_mango_aspect_weights:
+            if args.optimise or args.make_go_enrichments or args.make_humap_rwr:
+                parser.error("Supply GENES once. Use --optimise GENES --optimise-mango-aspect-weights for both models")
+            args.make_go_enrichments = args.optimise_mango_aspect_weights
+        if args.optimise_use_cached or not (args.optimise or args.make_go_enrichments):
+            parser.error("--optimise-mango-aspect-weights requires a new MANGO search with training genes")
+        if args.optimise is None:
+            args.optimise = ""
+
     if args.compare_phenotype_metrics and args.optimise is not None:
         parser.error("--compare-phenotype-metrics and --optimise cannot be used together")
     if args.compare_phenotype_metrics and not args.diagnoses:
@@ -179,6 +193,11 @@ def validate_args(
 
     if args.corum_complexes and (args.optimise is None or args.optimise_use_cached is not None):
         parser.error("--corum-complexes requires a new --optimise run")
+    if args.optimise_humap_rwr_convergence:
+        if (args.optimise is not None or args.optimise_use_cached or args.input or args.ped
+                or args.make_go_enrichments or args.make_humap_rwr or args.plot_programmatic_workflow):
+            parser.error("Run --optimise-humap-rwr-convergence GENES as a standalone analysis")
+        return []
     if args.optimise_use_cached is not None:
         if (args.optimise != "" or args.input or args.ped or args.params
                 or args.goa or args.go or args.humap

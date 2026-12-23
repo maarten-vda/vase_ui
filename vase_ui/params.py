@@ -38,11 +38,11 @@ def _valid(name, value):
     if name == "include":
         return (isinstance(value, list) and bool(value)
                 and all(isinstance(x, str) and x in PLOT_NAMES for x in value))
-    if name == "proband_scaling":
+    if name in ("proband_scaling", "refine_aspect_weights"):
         return type(value) is bool
     if name == "aspect_weights":
         return (isinstance(value, list) and len(value) == 3
-                and all(number(x) and x >= 0 for x in value) and sum(value) > 0)
+                and all(number(x) and x >= 0 for x in value) and 0 < sum(value) < math.inf)
     if name == "recovery_thresholds":
         return isinstance(value, list) and value and all(number(x) and 0 < x <= 100 for x in value)
     if name == "metric":
@@ -57,10 +57,41 @@ def _valid(name, value):
         return number(value) and 0 < value < 1
     if name in ("frequency_exponent", "annotation_exponent"):
         return number(value) and value >= 0
-    if name == "random_seed":
+    if name == "aspect_weight_units":
+        return type(value) is int and 1 <= value <= 1_000_000
+    if name == "refinement_min_gain":
+        return number(value) and 0 <= value <= 1
+    if name in ("random_seed", "refinement_rounds"):
         return type(value) is int and value >= 0
     minimum = 2 if name.endswith("_folds") else 1
     return type(value) is int and value >= minimum
+
+
+RECOVERY_SECTIONS = ("recovery", "recovery_cutoffs", "recovery_fingerprints")
+RECOVERY_SCORES = {"MANGO": "mean_go_enrichment_norm", "MANGO_F": "F_enrichment_norm",
+                   "MANGO_P": "P_enrichment_norm", "MANGO_C": "C_enrichment_norm",
+                   "huMAP": "humap_score_norm"}
+RECOVERY_TARGETS = tuple(str(i) for i in range(1, 101))
+
+
+def _validate_recovery(section, tables):
+    if not isinstance(tables, dict):
+        raise ValueError(f"Expected a TOML table for {section}")
+    if section == "recovery_fingerprints":
+        for key, digest in tables.items():
+            if (key not in ("go", "humap") or not isinstance(digest, str) or len(digest) != 64
+                    or any(c not in "0123456789abcdef" for c in digest)):
+                raise ValueError(f"Invalid score fingerprint in {section}.{key}")
+        return
+    maximum = 100 if section == "recovery" else 1
+    for name, table in tables.items():
+        if (name not in RECOVERY_SCORES or not isinstance(table, dict)
+                or table.keys() != set(RECOVERY_TARGETS)):
+            raise ValueError(f"Invalid {section}.{name}, expected targets 1 through 100")
+        values = [table[key] for key in RECOVERY_TARGETS]
+        if (not all(type(v) in (int, float) and 0 <= v <= maximum for v in values)
+                or values != sorted(values, reverse=section == "recovery_cutoffs")):
+            raise ValueError(f"Invalid or unordered thresholds in {section}.{name}")
 
 
 def _merge(defaults, custom, section=""):
@@ -69,7 +100,8 @@ def _merge(defaults, custom, section=""):
     for key, value in custom.items():
         name = f"{section}.{key}" if section else key
         # Leave optional plot selections out of snapshots unless explicitly supplied.
-        if key not in defaults and name != "plots.include":
+        legacy_solver = section == "optimisation.humap" and key in ("tolerance", "max_iterations")
+        if key not in defaults and name != "plots.include" and not legacy_solver:
             raise ValueError(f"Unknown parameter {name}")
         if isinstance(defaults.get(key), dict):
             _merge(defaults[key], value, name)
@@ -121,8 +153,14 @@ def load_params(path=None, *, cli_args=None):
     custom = {}
     if path:
         custom = _read_overrides(path)
+        for section in RECOVERY_SECTIONS:
+            if section in custom:
+                _validate_recovery(section, custom[section])
+                params[section] = custom.pop(section)
         _merge(params, custom)
     for section, settings in params.items():
+        if section in RECOVERY_SECTIONS:
+            continue
         for key, value in settings.items():
             if section == "optimisation" and key in ("go", "humap"):
                 for field, grid in value.items():
@@ -142,6 +180,10 @@ def write_params(path, params):
     """These settings contain strings, booleans, finite numbers and arrays."""
     with Path(path).open("w", encoding="utf-8") as out:
         def write_table(section, values):
+            if section == "recovery":
+                print("# Target recovery (%) = top percentage of non-training candidates", file=out)
+            elif section == "recovery_cutoffs":
+                print("# Target recovery (%) = inclusive full-background percentile cutoff (0 to 1)", file=out)
             print(f"[{section}]", file=out)
             for key, value in values.items():
                 if not isinstance(value, dict):

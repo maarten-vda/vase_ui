@@ -49,6 +49,10 @@ For the predictor rule, each distinct site contributes once per gene in the coho
 
 The `rule_summary` sheet records the name and expression of each rule for each cohort. `n_passed`, `n_failed` and `n_missing` partition the evaluated genes by the result of the whole expression. For exclusions, a pass means the exclusion condition matched. `n_selected` and `n_excluded` count matching genes that reached the final list or were vetoed after matching an inclusion rule. `n_unique` counts decisions that would change if that rule alone were removed. A gene can match several rules, so counts across rules can overlap.
 
+The candidate sheet includes `mean_go_enrichment_norm` when GO scores are available. For example, `(n_homs + n_comp_hets >= 3) AND (mean_go_enrichment_norm >= 0.95)` uses the MANGO percentile across the GO background. The default rules continue to compare the weighted mean in `mean_go_enrichment`.
+
+The `mango_is_seed` and `humap_is_seed` flags indicate which proteins contributed to each model. Older MANGO files without a flag leave seed membership unknown. See [saved recovery cutoffs](Gene-scoring-and-optimisation.md#saved-recovery-cutoffs) to use variables such as `MANGO_25_recovery` and `huMAP_75_recovery` with saved scores.
+
 ### Custom gene hit rules
 
 Copy the default file to keep its exclusions, edit the copy, then pass it with `--gene-hit-rules`. A custom file **replaces all default rules and exclusions** for every input workbook in that run. It controls both candidate lists, their evidence columns and the rule summary. The full gene summary remains available.

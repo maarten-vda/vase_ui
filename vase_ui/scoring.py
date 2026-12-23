@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import csv
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,17 @@ import pandas as pd
 
 from vase_ui import aliases as identifiers
 from . import reference_data
+
+
+def score_fingerprint(name, frame):
+    """Bind cutoffs to the scored accessions, ranks and seed status, independent of row order."""
+    columns = (["Key", "mango_is_seed", "mean_go_enrichment_norm",
+                "F_enrichment_norm", "P_enrichment_norm", "C_enrichment_norm"] if name == "go"
+               else ["Key", "humap_is_seed", "humap_score_norm"])
+    if not set(columns) <= set(frame):
+        raise ValueError(f"Missing seed status or percentiles in {name} scores for recovery rules")
+    data = frame[columns].sort_values("Key").to_csv(index=False, sep="\t", lineterminator="\n", float_format="%.15g")
+    return sha256(data.encode("utf-8")).hexdigest()
 
 
 def read_genes(path, *, offline=False, gene_map=None, aliases=None):
@@ -80,7 +92,7 @@ def retrieval(scores, training, held):
                    rank_percent=100 * (best + worst) / (2 * len(candidates)))
 
 
-def leave_one_out(model, seeds, settings, score_name):
+def leave_one_out(model, seeds, settings, score_name, extra_ranks=None):
     rows = list(seeds.missing)
     for i, symbol in seeds.names.items():
         row = dict(Gene=symbol, Key=model.keys[i], n_training=len(seeds.names) - 1,
@@ -93,5 +105,7 @@ def leave_one_out(model, seeds, settings, score_name):
         training[i] = 0
         scores = model.score(training, settings)
         row.update(next(retrieval(scores, training, [i])))
+        if extra_ranks is not None:
+            row.update(next(extra_ranks(training, [i], settings)))
         row.update(status="evaluated", **{score_name: scores[i]})
     return pd.DataFrame(rows)

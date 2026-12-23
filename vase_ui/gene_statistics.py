@@ -41,7 +41,7 @@ _HUMAP_FIELDS = ("humap_score", "humap_score_norm", "humap_is_seed")
 _SHARED_FIELDS = {
     *_HUMAP_FIELDS,
     "uniprot", "full_name", "gene_length", "f_enrichment", "p_enrichment", "c_enrichment",
-    "mean_go_enrichment",
+    "mean_go_enrichment", "mean_go_enrichment_norm", "mango_is_seed",
 }
 
 
@@ -318,6 +318,11 @@ def concatenate_dfs(
             "c_enrichment": c_score,
             "mean_go_enrichment": mean_score,
         }
+        if go_enrichments_df is not None:
+            for field in ("mean_go_enrichment_norm", "mango_is_seed"):
+                if field in go_enrichments_df:
+                    stats[gene][field] = (go_enrichments_df[field].iat[go_rows[uniprot]]
+                                          if uniprot in go_rows else None)
         if humap is not None:
             stats[gene].update({field: humap.at[uniprot, field] if uniprot in humap.index else None
                                 for field in _HUMAP_FIELDS})
@@ -359,7 +364,7 @@ def _candidate_sheet(
     per_gene: pd.DataFrame, selected: pd.Series, evidence: pd.DataFrame,
 ) -> pd.DataFrame:
     columns = list(CANDIDATE_COLUMNS)
-    for field in (*_HUMAP_FIELDS, *GENCC_FLAGS, *GENCC_LABELS,
+    for field in ("mean_go_enrichment_norm", "mango_is_seed", *_HUMAP_FIELDS, *GENCC_FLAGS, *GENCC_LABELS,
                   "n_phenotyped_families", "n_phenotype_pairs", "expected_HPO_overlap",
                   "HPO_overlap_difference", "HPO_empirical_p", "HPO_FDR"):
         if field in per_gene:

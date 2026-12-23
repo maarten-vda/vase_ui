@@ -1,4 +1,5 @@
 import io
+import json
 import subprocess
 import sys
 import unittest
@@ -42,30 +43,35 @@ assert 'matplotlib' not in sys.modules
             check=True,
         )
 
-    def test_loaders_cache_bundled_python_literals(self):
-        data_dir = Path(__file__).resolve().parents[1] / "data"
-        fixtures = [
-            (reference_data.load_x_genes, "x_genes.txt", ["ABCB7", "ABCD1"]),
-            (reference_data.load_gene_map, "hs_gene_to_uniprot.json", {"TP53": "P04637"}),
-            (
-                reference_data.load_uniprot_db,
-                "hs_uniprot.json",
-                {"P04637": {"length": 393, "gene_name": "Cellular tumor antigen p53"}},
-            ),
-        ]
-        for loader, filename, expected in fixtures:
-            with self.subTest(filename=filename):
+    def test_loaders_cache_bundled_references(self):
+        for loader in (reference_data.load_x_genes, reference_data.load_gene_map,
+                       reference_data.load_uniprot_db):
+            with self.subTest(loader=loader.__name__):
                 loader.cache_clear()
                 self.addCleanup(loader.cache_clear)
-                # The bundled .json files also use single-quoted Python literals.
-                with patch.object(
-                    Path, "read_text", autospec=True, return_value=repr(expected)
-                ) as read:
-                    loaded = loader()
-                    self.assertIs(loader(), loaded)
-                self.assertEqual(loaded, expected)
-                read.assert_called_once()
-                self.assertEqual(read.call_args.args[0], data_dir / filename)
+                loaded = loader()
+                self.assertIs(loader(), loaded)
+                self.assertEqual(loader.cache_info().misses, 1)
+
+        self.assertIn("ABCB7", reference_data.load_x_genes())
+        accession = reference_data.load_gene_map()["TP53"]
+        self.assertEqual(accession, "P04637")
+        protein = reference_data.load_uniprot_db()[accession]
+        self.assertEqual(protein["length"], 393)
+        self.assertIn("p53", protein["gene_name"])
+
+    def test_uniprot_loaders_reject_python_literals(self):
+        with TemporaryDirectory() as folder, patch.object(reference_data, "DATA_DIR", Path(folder)):
+            for loader, filename in (
+                (reference_data.load_gene_map, "hs_gene_to_uniprot.json"),
+                (reference_data.load_uniprot_db, "hs_uniprot.json"),
+            ):
+                with self.subTest(filename=filename):
+                    loader.cache_clear()
+                    self.addCleanup(loader.cache_clear)
+                    (Path(folder) / filename).write_text("{'key': 'value'}", encoding="utf-8")
+                    with self.assertRaises(json.JSONDecodeError):
+                        loader()
 
     def test_centromeres_merge_valid_fragments_and_prefer_the_first_usable_bed(self):
         load = reference_data.load_centromeres

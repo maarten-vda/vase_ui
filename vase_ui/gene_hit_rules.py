@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import operator
 from pathlib import Path
@@ -12,6 +12,7 @@ import pandas as pd
 
 from .gencc import GENCC_FLAGS, GENCC_LABELS
 from .reference_data import DATA_DIR
+from .scoring import score_fingerprint
 
 
 DEFAULT_RULES = DATA_DIR / "default_candidate_genes.rules"
@@ -31,7 +32,7 @@ CANDIDATE_COLUMNS = {
 }
 _PREDICTORS = {"mean_AlphaMissense": "AlphaMissense", "mean_ESM1b": "ESM1b"}
 _TEXT = {"Gene", "uniprot", "full_name", *GENCC_LABELS}
-_BOOLEANS = {"in_panel", "humap_is_seed", *GENCC_FLAGS}
+_BOOLEANS = {"in_panel", "mango_is_seed", "humap_is_seed", *GENCC_FLAGS}
 _SUBSET_FIELDS = {
     "total_n_variants", "n_unique_variants", "n_de_novo_calls", "n_clinvar_pathogenic",
     "n_het_probands", "n_phenotype_pairs", "mean_phenotype_similarity",
@@ -50,7 +51,8 @@ def _column_names(workbooks: Iterable[str]) -> dict[str, str]:
     """Accept summary headers and the shorter aliases on the candidate sheet."""
     names = {
         *_TEXT, *_BOOLEANS, *_PREDICTORS, "gene_length", "f_enrichment",
-        "p_enrichment", "c_enrichment", "mean_go_enrichment", "humap_score", "humap_score_norm", *_SUBSET_FIELDS,
+        "p_enrichment", "c_enrichment", "mean_go_enrichment", "mean_go_enrichment_norm",
+        "humap_score", "humap_score_norm", *_SUBSET_FIELDS,
     }
     aliases = {name: name for name in names}
     aliases.update({short: source for source, short in CANDIDATE_COLUMNS.items()})
@@ -199,6 +201,8 @@ def _parse(line: str, names: dict[str, str]) -> ast.expr:
     for node in ast.walk(expression):
         if isinstance(node, ast.Name):
             name = quoted.get(node.id, node.id)
+            if name not in names and re.fullmatch(r"(?:MANGO(?:_[FPC])?|huMAP)_\d+_recovery", name):
+                raise ValueError(f"No saved cutoff for {name}. Use matching optimised_params.toml and a target from 1 to 100")
             if name not in names:
                 raise ValueError(f"unknown gene column {name!r}")
             node.id = names[name]
@@ -225,6 +229,18 @@ def _match_names(matches: pd.DataFrame) -> list[str]:
 class GeneHitRules:
     include: tuple[_Rule, ...]
     exclude: tuple[_Rule, ...]
+    cutoffs: dict[str, float] = field(default_factory=dict)
+
+    def check_scores(self, params, go, humap):
+        """Reject missing or mismatched score tables before applying recovery rules."""
+        for name, prefix, scores in (("go", "MANGO_", go), ("humap", "huMAP_", humap)):
+            if not any(key.startswith(prefix) for key in self.cutoffs):
+                continue
+            if scores is None:
+                raise ValueError(f"Recovery rules require matching {name} scores")
+            expected = params.get("recovery_fingerprints", {}).get(name)
+            if expected != score_fingerprint(name, scores):
+                raise ValueError(f"The {name} scores do not match the saved recovery thresholds")
 
     def select(self, summary: pd.DataFrame, predictors: pd.DataFrame) -> pd.Series:
         return self.evaluate(summary, predictors)[0]
@@ -239,6 +255,8 @@ class GeneHitRules:
         change if that rule alone were removed.
         """
         columns = _Columns(summary, predictors)
+        for key, value in self.cutoffs.items():
+            columns.cache[key] = pd.Series(value, index=summary.index, dtype="Float64")
         results = {rule.name: _predicate(rule.condition, columns)
                    for rule in (*self.include, *self.exclude)}
 
@@ -280,10 +298,14 @@ class GeneHitRules:
         return selected, evidence, pd.DataFrame(rows)
 
 
-def load_gene_hit_rules(path: str | Path | None = None, *, workbooks: Iterable[str] = ()) -> GeneHitRules:
+def load_gene_hit_rules(path: str | Path | None = None, *, workbooks: Iterable[str] = (),
+                        recovery_cutoffs=None) -> GeneHitRules:
     """Validate the whole file before loading cohorts. Optional fields may be missing."""
     source = DEFAULT_RULES if path is None else Path(path)
     names = _column_names(workbooks)
+    variables = {f"{model}_{target}_recovery": value for model, table in (recovery_cutoffs or {}).items()
+                 for target, value in table.items()}
+    names.update({key: key for key in variables})
     include, exclude = [], []
     empty = _Columns(pd.DataFrame(), pd.DataFrame())
     used_names = set()
@@ -324,4 +346,5 @@ def load_gene_hit_rules(path: str | Path | None = None, *, workbooks: Iterable[s
         raise ValueError(f"{source}:{header_line}: expected an expression after [{pending_name}]")
     if not include:
         raise ValueError(f"{source}: expected at least one inclusion rule")
-    return GeneHitRules(tuple(include), tuple(exclude))
+    used = {key: variables[key] for key in empty.cache if key in variables}
+    return GeneHitRules(tuple(include), tuple(exclude), used)

@@ -1,11 +1,12 @@
 """Shared reference data for VASE reports and GO enrichment generation.
 
-The bundled .json files contain Python literals. Load each file on first use
-and treat the cached collections as read-only across workbooks.
+Load each file on first use and treat the cached collections as read-only
+across workbooks.
 """
 
 import ast
 from functools import cache
+import json
 from pathlib import Path
 import re
 import sys
@@ -28,13 +29,15 @@ def load_x_genes() -> list[str]:
 @cache
 def load_gene_map() -> dict[str, str]:
     """Map gene symbols to UniProt accessions."""
-    return ast.literal_eval((DATA_DIR / "hs_gene_to_uniprot.json").read_text(encoding="utf-8"))
+    with (DATA_DIR / "hs_gene_to_uniprot.json").open(encoding="utf-8") as stream:
+        return json.load(stream)
 
 
 @cache
 def load_uniprot_db() -> dict[str, dict[str, str | int]]:
     """Return protein annotations indexed by UniProt accession."""
-    return ast.literal_eval((DATA_DIR / "hs_uniprot.json").read_text(encoding="utf-8"))
+    with (DATA_DIR / "hs_uniprot.json").open(encoding="utf-8") as stream:
+        return json.load(stream)
 
 
 def uniprot_from_gene_name(gene_name: str) -> str:

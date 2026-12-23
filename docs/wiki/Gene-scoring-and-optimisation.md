@@ -53,7 +53,7 @@ Tune both models on a shared training file, or specify one model with a generati
 
 Each model directory includes a vector `optimisation.pdf` and a 300 dpi `optimisation.png` with `--plots all`. Panel A shows eligible settings from the final cross-validation search. Look up trial IDs in `parameter_search.tsv`. Panel B estimates performance on held-out outer folds, pooling accessions with equal weight. The faint lines show individual folds. The random baseline is the expected recovery under random ranking.
 
-The accompanying `parameter_sensitivity.pdf` and `.png` show every parameter pair. Each cell averages full-panel cross-validation scores over eligible combinations of the remaining parameters. A dash means no eligible combination. Convergence failures can change the mix of settings contributing to each mean. Use `parameter_search.tsv` to inspect individual trials.
+The accompanying `parameter_sensitivity.pdf` and `.png` show parameter pairs from the initial grid. Each cell averages full-panel cross-validation scores over eligible combinations of the remaining parameters. Restricting the figure to round zero avoids overrepresenting areas sampled more densely during refinement. A dash means no eligible combination. Convergence failures can change the mix of settings contributing to each mean. Use `parameter_search.tsv` to inspect individual trials.
 
 Optimisation automatically writes `methods_report.md` and `analysis_manifest.json`. The default comparator uses the starting model settings, including any `--params` overrides. In `paired_performance.tsv` each row compares the same outer test fold under those settings and the winner selected using only that fold’s training data. The corresponding figure connects each pair and shows pooled recovery against the expected random diagonal. Folds with a nonconvergent baseline are flagged and excluded from paired plots.
 
@@ -85,15 +85,54 @@ In `grouped/`, each model excludes unassigned seeds and keeps overlapping comple
 
 Run a fresh optimisation in a new output directory when changing membership sources. Cached plotting preserves the original folds and partner classifications. See `optimisation_figure_guide.md` for each plot's purpose.
 
-The RWR search tables include `mean_iterations` over converged inner fits. Compare eligible rows with the same remaining settings when assessing computational cost. Selection still maximises partial AUC with grid order breaking ties.
+The RWR search tables include `mean_iterations` over converged inner fits. Selection maximises partial AUC with earlier trials breaking ties.
 
-Use one or both generation flags with bare `--optimise` to supply model-specific training lists. Add `--input` and `--ped` to generate reports using the selected settings in the same run. Otherwise use `--params tuning/optimised_params.toml` when generating scores later. The exported file includes resolved reference paths. Update those paths if moving to another environment.
+Use one or both generation flags with bare `--optimise` to supply model-specific training lists. Add `--input` and `--ped` to generate reports using the selected settings in the same run. Reuse the compact `go/scores.tsv` and `humap/scores.tsv` saved by optimisation. For full annotation tables and leave-one-out validation, use `--params tuning/optimised_params.toml` when generating scores later. The exported file includes resolved reference paths. Update those paths if moving to another environment.
 
 Both models default to `proband_scaling = true`. Both search grids include `proband_scaling = [true, false]` on identical folds. With scaling, GO terms receive summed proband counts and RWR restart probabilities are proportional to counts. Without scaling each mapped accession contributes one vote after combining aliases. Evaluation gives each held-out accession equal weight in both cases. This removes the effect of unequal counts but complexes with more distinct seed proteins can still contribute more weight.
 
 Use a two-column input with varying counts to compare the modes. With a one-column list they coincide and the default grid favours scaling on an exact tie between otherwise identical trials. Inspect `proband_scaling` in `parameter_search.tsv` and `inner_searches.tsv` for each design. The selected mode is saved separately for each model in `optimised_params.toml`.
 
-Edit the arrays under `[optimisation.humap]` or `[optimisation.go]` to change the grid. A one-element array fixes that parameter. The hu.MAP search evaluates restart probability, interaction threshold, degree exponent, iteration limit and convergence tolerance. Any trial that fails to converge on an inner fold is excluded. The selected trial must also converge on refit. Iteration limits and tolerances control numerical accuracy, so inspect convergence before interpreting small ranking differences.
+## Adaptive refinement
+
+Edit the arrays under `[optimisation.humap]` or `[optimisation.go]` to set the initial grid. A one-element array fixes that parameter. The following defaults apply separately to each inner search, including the final search on the full panel and the CORUM-grouped runs.
+
+```toml
+[optimisation]
+refinement_rounds = 3
+refinement_centres = 3
+refinement_min_gain = 0.0001
+```
+
+Round zero tests the initial combinations. Each subsequent round takes the highest-scoring eligible combinations seen so far and tries midpoints to their nearest tested values on each continuous axis. It tests both single and simultaneous changes within the initial bounds. For example, a winning restart probability of 0.4 between 0.2 and 0.6 leads to trials at 0.3 and 0.5. Each combination is evaluated once per search on the same inner splits. The outer test ranks never guide refinement.
+
+MANGO refines the frequency and annotation exponents. huMAP-RWR refines restart probability, minimum interaction score and degree exponent. Proband scaling stays discrete. By default, each centre also retains its GO aspect weight profile.
+
+### Refining MANGO weights
+
+Run either command to refine the relative contributions of molecular function, biological process and cellular component, in that order.
+
+```sh
+# Tune MANGO alone
+vase_ui --optimise-mango-aspect-weights genes.tsv --output mango
+
+# Tune both models, with weight refinement for MANGO
+vase_ui --optimise genes.tsv --optimise-mango-aspect-weights --output both
+```
+
+The flag enables `refine_aspect_weights = true` in `[optimisation]`. The normalised initial profiles sum to one. Even a single configured profile becomes a starting point. Within each inner search the optimiser first tries joint changes to the exponents and weights around several promising settings. It transfers up to 25 percentage points between pairs of aspects, halving that step after each round. The third aspect stays fixed during a transfer. A zero-weight aspect can gain weight.
+
+The local search stops at the round limit, when no new trials remain, or after two rounds without a cumulative gain greater than `refinement_min_gain` in normalised partial AUC. The best eligible trial still wins even when the gain is small.
+
+**Final weight search.** Even after a plateau, the optimiser takes the leading distinct combinations of frequency exponent, annotation exponent and proband scaling (up to `refinement_centres`, default 3). For each, it searches the whole F/P/C weight grid using the same inner folds. The default `aspect_weight_units = 1000` divides the total into 1,000 shares. This gives 501,501 mixtures at 0.1 percentage point spacing. Use 10,000 for 0.01 percentage point spacing. Finer searches may take longer, particularly for large panels. Setting `refinement_rounds = 0` disables refinement and is incompatible with the explicit weight refinement flag.
+
+The search uses branch and bound. It divides the possible weight mixtures into smaller regions. Within each region, it counts competitors that must rank ahead of each held-out accession and those that must at least tie. These counts bound the best possible partial AUC. The search skips a region only when it cannot improve the current winner or when all its relevant ranks are fixed. Earlier settings win ties, including initial profiles between grid points. This guarantees the best score across the checked grids and earlier trials. It does not guarantee a unique mixture or an optimum over every possible real-valued exponent and weight.
+
+In `inner_searches.tsv`, use `outer_fold` and `trial` together to identify a trial. The final `parameter_search.tsv` has its own trial IDs. Both tables record `refinement_round`. The starting trial for each final grid check records `weight_grid_regions`, the number of visited regions. A strict improvement appears as a new trial with `weight_grid_parent` identifying that starting trial. The tables omit individual mixtures eliminated by the bounds. The selected profile is stored under `[go].aspect_weights` in `optimised_params.toml`. For example, `[0.625, 0.375, 0]` means 62.5% molecular function and 37.5% biological process.
+
+### Numerical convergence
+
+All huMAP-RWR trials use the same `[humap]` solver controls. The default tolerance is `1e-6` for the sum of absolute score changes and the iteration cap is 100. A fit stops as soon as it meets the tolerance. A trial must converge on every inner fold and on refit. If many trials fail, raise the cap. To check accuracy, repeat with a tighter tolerance and enough iterations, then compare rankings. For older parameter files that specify solver arrays under `[optimisation.humap]`, the smallest supplied tolerance and largest supplied cap override their respective defaults for tuning.
 
 For each GO aspect the raw score is
 
@@ -104,6 +143,53 @@ Here C is the summed training weight for the term, f is its background frequency
 Each model partitions distinct matched accessions independently, with five outer and five inner folds by default. The fold count is reduced to the number available. At least three accessions and two training accessions per outer fold are required. All trials use identical inner splits within each outer fold. Inner folds select the highest normalised partial area under the recovery curve over the top 10% of candidates by default. This rewards early recovery, gives each accession equal weight and integrates linearly through tied ranks. The expected value for a random ranking at this limit is 0.05. Exact ties favour the first trial in grid order.
 
 Each outer fold evaluates the selected settings on its untouched accessions. A separate search across the entire training list selects settings for future use. Read `optimisation_summary.tsv` and each model's `outer_validation.tsv` for estimated performance. The model directories also contain `inner_searches.tsv`, the final `parameter_search.tsv` and `unmatched.tsv`. Ordinary leave-one-out plots generated after tuning use the final settings and can be optimistic. Compare coverage and background sizes before comparing models. Small panels can give unstable estimates.
+
+## Choosing a score threshold
+
+In each five-fold split, 80% of mapped panel proteins train the model. The other 20% are the known positives used to measure recovery. Each of those positives competes against the full reference background after removing that fold's training proteins. For 500 mapped panel proteins and a 20,000-protein background, this means 400 training proteins, 100 held-out positives and 19,600 ranked candidates. Each panel protein contributes once to pooled recovery.
+
+Read `go/recovery.tsv` for combined MANGO (`go`), molecular function (`F`), biological process (`P`) and cellular component (`C`). The components share the combined winner's exponents and training weights. Each is evaluated separately even if the combined score gives it zero weight. Missing aspect annotations remain in the background, so a completely tied aspect has random expected recovery. `go/outer_validation.tsv` includes the component rank intervals for each held-out accession. Newly generated leave-one-out validation files also include these intervals.
+
+Read `humap/recovery.tsv` for huMAP-RWR. The corresponding files under `grouped/` evaluate recovery when training excludes linked CORUM complexes. Cached results created before component ranks were saved need a fresh optimisation run to report those components.
+
+The tables answer two questions.
+
+* `recovery_top_5pct` gives the percentage of held-out positives recovered in the top 5% of candidates. The candidate percentages come from `[validation].recovery_thresholds`.
+* `top_pct_for_50pct_recovery` gives the smallest percentage of candidates needed to recover 50% of held-out positives in expectation. The 25%, 50% and 75% targets use the full recovery curve, including cutoffs between or beyond the configured points. All calculations give fractional credit for ties.
+
+For example, if `top_pct_for_50pct_recovery` is 4, use the top 4% of the reference ranking as a starting point. In the final score table, exclude all mapped training accessions and sort descending by `mean_go_enrichment`, an individual aspect score, or `humap_score`. Find the score at the corresponding position in each model's remaining reference background. A rule using `>=` includes all boundary ties and can retain extra proteins. Check the size of the tie, especially at zero. Recalculate cutoffs when the panel or reference data change.
+
+The `mean_go_enrichment` column preserves the weighted mean of aspect percentiles. The `mean_go_enrichment_norm` column ranks that mean across the full GO background using minimum ranks for ties. Both it and `humap_score_norm` include training proteins. Reusing the same score files for another cohort leaves those ranks unchanged. Cross-validation measures recovery among non-training candidates, so a cutoff calibrated to that population can differ from the same nominal percentile in the full table. To apply a calibrated cutoff to a full-table percentile, look up the percentile of the boundary protein selected among non-training accessions.
+
+One possible policy uses a stricter score cutoff (25% recovery) for weak independent evidence and a more permissive one (75% recovery) for strong evidence such as higher `n_homs + n_comp_hets`. These are score-only recovery estimates. Measure the combined rule separately on held-out cases with genotype data. If the same cases informed rule selection, confirm the rule on independent cases before reporting expected performance. Recovery alone cannot establish precision.
+
+## Saved recovery cutoffs
+
+Optimisation saves the following tables in `optimised_params.toml` for each score. The keys are integer recovery targets from 1 through 100. The selected points in `[validation].recovery_thresholds` control the forward summaries independently.
+
+* `[recovery.MANGO]` gives the top percentage of non-training candidates needed to reach each target in the pooled outer folds. The calculation takes the first crossing of the tie-aware curve, including when it reaches 100% early.
+* `[recovery_cutoffs.MANGO]` gives the inclusive score boundary on the 0–1 scale. Optimisation rounds the required number of final non-seed proteins up, then takes the percentile of the last included protein in descending order. Percentiles retain their full-background definition. All proteins tied at the boundary qualify with `>=`. If there are no non-seed proteins, the candidate percentages are still saved but no applicable score cutoffs exist.
+* `[recovery_fingerprints]` identifies each model's scored accessions, seed flags and percentile values. Rules that use recovery variables check the matching score table before opening the workbooks.
+
+The same tables are available for `MANGO_F`, `MANGO_P`, `MANGO_C` and `huMAP` for the models fitted in the run. Individual and CORUM-grouped results have separate TOML and score files. Keep each design's files together. Grouped models use only the panel accessions assigned to validation blocks as seeds.
+
+| Rule variable example | Compare against | Training flag |
+| --- | --- | --- |
+| `MANGO_25_recovery` | `mean_go_enrichment_norm` | `mango_is_seed` |
+| `MANGO_F_50_recovery` | `f_enrichment` | `mango_is_seed` |
+| `MANGO_P_50_recovery` | `p_enrichment` | `mango_is_seed` |
+| `MANGO_C_50_recovery` | `c_enrichment` | `mango_is_seed` |
+| `huMAP_75_recovery` | `humap_score_norm` | `humap_is_seed` |
+
+Replace the number with any integer from 1 to 100. These variables are threshold values. Add an explicit `NOT mango_is_seed` or `NOT humap_is_seed` condition if looking only for new candidates. The program does not exclude training proteins from other rules. The cutoff estimates sensitivity for mapped positives under validation, with no guarantee of the same recovery or precision for a different gene set.
+
+Use `--params` with the matching score TSVs to reuse cutoffs. Legacy parameter files without these tables still work for ordinary rules. The program reports an error if a requested cutoff is missing. It never runs optimisation or substitutes leave-one-out estimates in response to a missing cutoff.
+
+### What leave-one-out would estimate
+
+For a fixed model, the existing validation TSV records each held-out accession's best and worst tied positions and the number of non-training candidates. To estimate a cutoff from those ranks, keep evaluated rows, calculate recovery as a function of the candidate fraction and find the first fraction reaching the target. Apply that fraction to the final non-seed scores as above. This could use saved validation ranks without refitting. The current saved cutoffs use nested validation exclusively.
+
+Leave-one-out trains on almost the whole panel, which resembles final use. Its training sets overlap heavily and it can leave close complex partners in training. If the full panel was used to choose weights, those choices already reflect the held-out accession. Nested validation repeats selection inside each outer training set. Grouped validation also separates linked CORUM proteins. All three approaches can give uncertain estimates on a small or mechanistically diverse panel.
 
 ## Interpreting network specificity
 

@@ -62,6 +62,11 @@ class GeneHitRuleTests(unittest.TestCase):
         self.assertEqual(self.hits("mean_ESM1b NOT IN (-12, -13)"), ["C"])
         self.assertEqual(self.hits("n_alts IS NULL AND n_hemizygotes > 0"), [])
 
+    def test_mango_percentile_can_be_filtered_separately_from_mean(self):
+        self.summary["mean_go_enrichment_norm"] = [0, None, .6, None, .95]
+        self.assertEqual(self.hits("mean_go_enrichment_norm >= .95"), ["OR"])
+        self.assertEqual(self.hits("mean_go_enrichment >= .95"), ["C"])
+
     def test_default_combined_threshold_and_exclusion_override(self):
         frame = pd.DataFrame({
             "Gene": ["BELOW", "EXACT", "ABOVE", "TTN"],

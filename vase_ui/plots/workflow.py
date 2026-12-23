@@ -337,8 +337,8 @@ def auxiliary(a):
         ("make_go_enrichments.py", "flatten_dict_to_tsv",
          "Rank raw scores with minimum ranks for ties.",
          "Divide ranks by the number of accessions.",
-         "Write scores and term counts. go_validation.py",
-         "rescores with each training gene held out."),
+         "Write scores and term counts. Hold out each",
+         "gene to rank F, P, C and combined MANGO."),
         ("gene_statistics.py", "get_go_enrichments",
          "In C, use the first row matching each UniProt",
          "accession. Read the three normalised scores.",
@@ -451,8 +451,8 @@ def draw_overview() -> Figure:
     group(195, 120, 348, 332, "Gene scoring", VIOLET, [
         ("make_go_enrichments.py",),
         ("go_validation.py",),
-        ("scoring.py", "humap.py"),
-        ("optimise.py",),
+        ("scoring.py", "optimise.py"),
+        ("humap.py", "convergence.py"),
         ("complex_validation.py",),
     ])
     group(1245, 232, 348, 202, "Run documentation", NAVY, [

@@ -9,6 +9,7 @@ import sys
 from vase_ui import aliases as identifiers
 import pandas as pd
 
+from .go_validation import add_mango_percentile
 from .models import ReportOptions, VaseReport
 from .transcripts import ALT_INDICES, matching_transcripts
 
@@ -136,16 +137,19 @@ def load_go_scores(
     if scores_path:
         if not is_score_file(scores_path, "go"):
             raise ValueError("Expected a GO score TSV with a Key column")
-        scores = pd.read_csv(scores_path, sep="\t", dtype={"Key": str})
+        scores = pd.read_csv(scores_path, sep="\t", dtype={"Key": str}, float_precision="round_trip")
         identifiers.current.get().normalize_scores(scores)
         fields = [f"{a}_enrichment_norm" for a in "FPC"]
-        for field in [*fields, "mean_go_enrichment"]:
+        for field in [*fields, "mean_go_enrichment", "mean_go_enrichment_norm"]:
             if field in scores:
                 values = pd.to_numeric(scores[field], errors="raise")
                 if not values.dropna().between(0, 1).all():
                     raise ValueError(f"Invalid GO percentile in {field}")
-        if "mean_go_enrichment" not in scores:
-            scores["mean_go_enrichment"] = scores[fields].mean(axis=1, skipna=False)
+        if "mango_is_seed" in scores:
+            if not scores["mango_is_seed"].isin([True, False]).all():
+                raise ValueError("Expected boolean mango_is_seed values")
+            scores["mango_is_seed"] = scores["mango_is_seed"].astype(bool)
+        add_mango_percentile(scores)
         return scores
     return None
 
@@ -166,7 +170,7 @@ def load_humap_scores(source, directory, params, offline):
         })
         scores["humap_score_norm"] = pd.to_numeric(scores.humap_score).rank(method="min", pct=True)
     else:
-        scores = pd.read_csv(path, sep="\t", dtype={"Key": str})
+        scores = pd.read_csv(path, sep="\t", dtype={"Key": str}, float_precision="round_trip")
     identifiers.current.get().normalize_scores(scores)
     if scores["Key"].duplicated().any() or scores["Key"].isna().any():
         raise ValueError("Expected unique hu.MAP accessions")
