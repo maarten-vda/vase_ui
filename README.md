@@ -29,7 +29,8 @@ pip3 install . --user
 
 ### Apptainer
 
-In a native linux environment, use Apptainer to pull the VASE UI image directly from Docker Hub. This also downloads required data files for generating the MANGO and huMAP-RWR scores.
+In a native linux environment, use Apptainer to pull the VASE UI image directly from Docker Hub. This also downloads required data files for generating the MANGO and huMAP-RWR scores. Apptainer can be installed to a conda environment with `conda install conda-forge::apptainer`.
+
 
 ```bash
 apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
@@ -61,6 +62,9 @@ apptainer() {
 EOF
 source ~/.zshrc
 ```
+
+
+On Windows, apptainer can be run within WSL. See [WSL installation instructions](https://learn.microsoft.com/en-us/windows/wsl/install), then follow the above Linux instructions. 
 
 ### Reference files
 
