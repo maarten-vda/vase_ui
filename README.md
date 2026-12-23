@@ -29,13 +29,38 @@ pip3 install . --user
 
 ### Apptainer
 
-Use Apptainer to pull the VASE UI image directly from Docker Hub. This also downloads required data files for generating the MANGO and huMAP-RWR scores.
+In a native linux environment, use Apptainer to pull the VASE UI image directly from Docker Hub. This also downloads required data files for generating the MANGO and huMAP-RWR scores.
 
 ```bash
 apptainer pull vase_ui.sif docker://mvandenancker/vase_ui
 apptainer exec --bind /path/to/input/,path/to/other_inputs vase_ui.sif vase_ui --help
 ```
 
+On MacOS, apptainer can be run using a Linux Virtual Machine via Docker. First [install Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) and follow the setup instructions to start the Docker Daemon, then run the following commands to make an alias for apptainer.
+
+If using bash as shell:
+
+```bash
+cat >> ~/.bash_profile <<'EOF'
+apptainer() {
+  docker run --rm -it --privileged -v "$PWD":/work -w /work \
+    quay.io/singularity/singularity:v4.1.0 "$@"
+}
+EOF
+source ~/.bash_profile
+```
+
+If using zsh as shell:
+
+```zsh
+cat >> ~/.zshrc <<'EOF'
+apptainer() {
+  docker run --rm -it --privileged -v "$PWD":/work -w /work \
+    quay.io/singularity/singularity:v4.1.0 "$@"
+}
+EOF
+source ~/.zshrc
+```
 
 ### Reference files
 
@@ -127,7 +152,9 @@ apptainer exec --bind path/to/genes.tsv vase_ui \
 | `--make_go_enrichments` | Generate or reuse GO scores. | `genes.tsv` or saved GO scores TSV | No |
 | `--make_humap_rwr` | Generate or reuse hu.MAP network scores. | `genes.tsv` or saved hu.MAP scores TSV | No |
 | `--optimise` | Tune both models, or omit the list to tune only the models selected by the generation options. | `genes.tsv` (optional) | No |
+| `--optimise-mango-aspect-weights` | Refine F/P/C weights during `--optimise`, or supply a gene list here to tune MANGO alone. | `genes.tsv` (optional) | No |
 | `--corum-complexes` | Define validation groups for a new optimisation run. | Human CORUM complex TSV | No |
+| `--optimise-humap-rwr-convergence` | Measure solver sensitivity on fixed hu.MAP folds. | `genes.tsv` | No |
 | `--optimise-use-cached` | Redraw results without refitting. Requires `--optimise --plots all` without `genes.tsv`. | Directory containing saved optimisation results | No |
 
 ## OUTPUTS
@@ -284,9 +311,13 @@ Use `--make_go_enrichments genes.tsv` to generate MANGO scores from Gene Ontolog
 
 | Output | Contents |
 | --- | --- |
-| `go_enrichment_scores.tsv` | Mean MANGO score and individual scores and percentile ranks for molecular function, biological process and cellular component. |
+| `go_enrichment_scores.tsv` | Training status (`mango_is_seed`), weighted mean MANGO score, its overall percentile and the scores and percentiles for molecular function, biological process and cellular component. |
 | `go_enrichment_scores_terms.tsv` | Weighted counts of GO terms across the training genes. |
 | `go_enrichment_scores_validation.tsv` | Rank of each training protein when its annotations are excluded from the GO term counts. |
+
+Use `mean_go_enrichment_norm` in candidate rules for the MANGO percentile across all scored GO proteins. The existing `mean_go_enrichment` field remains the weighted mean. Changing the cohort does not recalculate percentiles.
+
+To refine relative molecular function, biological process and cellular component weights, use `vase_ui --optimise-mango-aspect-weights genes.tsv` for MANGO alone or `vase_ui --optimise genes.tsv --optimise-mango-aspect-weights` for both models. After local refinement, each inner search checks the full weight grid for the leading exponent and scaling combinations. The default `[optimisation].aspect_weight_units = 1000` gives 0.1 percentage point spacing. See [refining MANGO weights](docs/wiki/Gene-scoring-and-optimisation.md#refining-mango-weights).
 
 ### huMAP-RWR score
 
@@ -298,6 +329,33 @@ Use `--make_humap_rwr genes.tsv` to generate huMAP-RWR scores from the hu.MAP pr
 | `humap_scores_validation.tsv` | Rank of each training protein when it is excluded from the seed list. |
 
 For either model, supply the scores TSV in place of `genes.tsv` to reuse scores in later analyses. With `--optimise`, VASE UI saves the selected settings in `optimised_params.toml` and summarises model performance in `optimisation_summary.tsv`.
+
+Run the standalone convergence analysis with `python3 run_vase_ui.py --optimise-humap-rwr-convergence genes.tsv --output results --plots all`. It keeps the biological settings from `[humap]` fixed and reuses the same accession splits from `outer_folds` and `random_seed` across trials. It leaves optimisation results untouched.
+
+- At 1,000 maximum iterations, test tolerances of `1e-2`, `1e-3`, `1e-4`, `1e-5`, `1e-6`, `1e-8` and `1e-10`.
+- At tolerance `1e-6`, test limits of 10, 25, 50, 100, 200, 500 and 1,000 iterations.
+
+Under `results/humap_convergence/`, `folds.tsv` records held-out accessions, convergence, solver time, iterations, average precision, precision and recall at 10, Spearman correlation and top-10 overlap. Stability uses the same fold at `1e-10` as reference. Training accessions are excluded. Ties share remaining top-10 places equally, with K capped at the candidate count. Average precision groups equal scores. The optional `convergence.pdf` plots fold means from `summary.tsv`. Check convergence rates before comparing means because failed solves contribute only to convergence, timing and iteration statistics. Stability requires a converged reference and correlation requires varying ranks.
+
+By default, `--optimise` tests the initial grid and then refines the best three combinations for up to three rounds within each inner cross-validation search. Set `refinement_rounds = 0` under `[optimisation]` to test only the initial grid. See [refinement settings](docs/wiki/Gene-scoring-and-optimisation.md#adaptive-refinement) and [choosing a score threshold](docs/wiki/Gene-scoring-and-optimisation.md#choosing-a-score-threshold).
+
+Use `go/recovery.tsv` to compare combined MANGO with molecular function (F), biological process (P) and cellular component (C). Both this file and `humap/recovery.tsv` show held-out recovery at the configured candidate cutoffs and the candidate percentages needed for 25%, 50% and 75% recovery. CORUM-grouped runs write the same tables under `grouped/`.
+
+### Reusing scores and recovery cutoffs
+
+A new `--optimise` run saves the final fitted scores and recovery targets from 1% through 100%. To analyse another workbook without rerunning fitting, scoring or calibration, use the files from the same optimisation directory.
+
+```sh
+vase_ui --input cohort.xlsx --ped cohort.ped \
+    --params tuning/optimised_params.toml \
+    --make_go_enrichments tuning/go/scores.tsv \
+    --make_humap_rwr tuning/humap/scores.tsv \
+    --gene-hit-rules my_genes.rules --output results
+```
+
+The compact score files include the percentiles and seed flags used by reports and rules. They omit the detailed GO labels, term counts and leave-one-out validation files. Keep the normal score-generation outputs if you need those plots. `--optimise-use-cached` redraws optimisation plots only.
+
+A custom rule can use `(NOT mango_is_seed) AND (mean_go_enrichment_norm >= MANGO_25_recovery)`. See [saved recovery cutoffs](docs/wiki/Gene-scoring-and-optimisation.md#saved-recovery-cutoffs) for other variables and validation details.
 
 ## AUTHOR
 

@@ -1,5 +1,8 @@
 # Each [name] labels the next rule. A gene can meet any inclusion rule.
 # EXCLUDE overrides all matches. Edit a copy and use --gene-hit-rules PATH.
+# Optional examples using --params optimised_params.toml and the matching scores
+# (NOT mango_is_seed) AND (n_homs + n_comp_hets >= 2) AND (mean_go_enrichment_norm >= MANGO_25_recovery)
+# (NOT humap_is_seed) AND (n_homs + n_comp_hets >= 5) AND (humap_score_norm >= huMAP_75_recovery)
 
 [Recurrent alleles with recessive calls]
 (n_recurrent >= 2) AND (n_comp_hets + n_homs >= 3)

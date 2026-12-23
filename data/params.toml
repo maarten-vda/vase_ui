@@ -29,7 +29,7 @@ permutations = 10000
 random_seed = 0
 
 [validation]
-recovery_thresholds = [1, 5, 10]
+recovery_thresholds = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 25]
 
 [reports]
 max_html_file_size_bytes = 20000000
@@ -65,6 +65,15 @@ outer_folds = 5
 inner_folds = 5
 random_seed = 42
 partial_auc_limit = 0.10
+# Round zero tests the grid. Use zero refinement rounds for grid search alone.
+refinement_rounds = 3
+refinement_centres = 3
+# --optimise-mango-aspect-weights enables refinement from the initial F/P/C profiles.
+refine_aspect_weights = false
+# Final weight search uses integer shares totalling 1000 (0.1 percentage point resolution).
+aspect_weight_units = 1000
+# Stop after two rounds without a gain larger than this absolute partial AUC change.
+refinement_min_gain = 0.0001
 
 # Candidate grids. Use a one-element list to fix a setting during search.
 [optimisation.humap]
@@ -72,8 +81,7 @@ proband_scaling = [true, false]
 alpha = [0.4, 0.2, 0.6, 0.8]
 minimum_interaction_score = [0.0, 0.1, 0.5]
 degree_exponent = [0.5, 0.25, 0.75]
-max_iterations = [100, 200]
-tolerance = [1e-6, 1e-8]
+# The solver uses the fixed tolerance and max_iterations from [humap].
 
 [optimisation.go]
 proband_scaling = [true, false]

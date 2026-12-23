@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from vase_ui.go_validation import ASPECTS, GoModel, companion_paths, term_counts
+from vase_ui.go_validation import ASPECTS, GoModel, add_mango_percentile, companion_paths, term_counts
 from vase_ui.params import load_params
 from vase_ui.scoring import Seeds, read_genes
 from vase_ui import aliases as identifiers
@@ -58,6 +58,7 @@ def flatten_dict_to_tsv(
     for aspect in _ASPECTS:
         column = f"{aspect}_enrichment"
         df[f"{column}_norm"] = df[column].rank(method="min", pct=True)
+    add_mango_percentile(df)
     df.to_csv(output_filepath, sep="\t", index=False)
 
 
@@ -155,6 +156,7 @@ def _write_scores(
             for aspect in _ASPECTS:
                 record[f"{aspect}_enrichment"] = raw[aspect].iat[i]
             record["mean_go_enrichment"] = means[i]
+            record["mango_is_seed"] = bool(seeds.weights[i])
     else:
         # Legacy Python API for callers supplying only precomputed term counts.
         frequencies = get_global_counts(records)

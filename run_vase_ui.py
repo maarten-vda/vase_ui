@@ -157,6 +157,10 @@ def _configure(args, directory, methods=None):
     params = load_params(args.params, cli_args=args)
     if args.optimise is not None:
         from vase_ui.optimise import optimise
+        if args.optimise_mango_aspect_weights is not None:
+            params["optimisation"]["refine_aspect_weights"] = True
+            if params["optimisation"]["refinement_rounds"] == 0:
+                raise ValueError("--optimise-mango-aspect-weights requires refinement_rounds greater than zero")
         if args.optimise:
             args.make_go_enrichments = args.make_humap_rwr = args.optimise
         inputs = {name: path for name, path in (("go", args.make_go_enrichments),
@@ -222,10 +226,6 @@ def _run(parser, args, report_paths, methods):
     if report_paths and not args.no_reports:
         workbooks = [Path(path).name for path, _, _ in report_paths] if len(report_paths) > 1 else []
         try:
-            gene_hit_rules = load_gene_hit_rules(args.gene_hit_rules, workbooks=workbooks)
-        except (OSError, ValueError) as error:
-            parser.error(f"--gene-hit-rules: {error}")
-        try:
             gencc = load_gencc(args.gencc)
         except (OSError, ValueError) as error:
             parser.error(f"--gencc: {error}")
@@ -234,9 +234,25 @@ def _run(parser, args, report_paths, methods):
         output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        if args.optimise_humap_rwr_convergence:
+            from vase_ui.convergence import analyse
+            path = args.optimise_humap_rwr_convergence
+            if loader.is_score_file(path, "humap"):
+                raise ValueError("Convergence analysis requires training genes")
+            params = load_params(args.params, cli_args=args)
+            analyse(path, params, output_dir / "humap_convergence", args.offline, args.plots != "none")
+            if methods:
+                methods.configure(params, gene_hit_rules, gencc)
+            return
         params = _configure(args, output_dir, methods)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    if report_paths and not args.no_reports:
+        try:
+            gene_hit_rules = load_gene_hit_rules(args.gene_hit_rules, workbooks=workbooks,
+                                                 recovery_cutoffs=params.get("recovery_cutoffs"))
+        except (OSError, ValueError) as error:
+            parser.error(f"--gene-hit-rules: {error}")
     if methods:
         methods.configure(params, gene_hit_rules, gencc)
     if not report_paths and args.optimise is not None:
@@ -272,6 +288,8 @@ def _run(parser, args, report_paths, methods):
             else:
                 inputs = _score_inputs(args, output_dir, params, methods)
             scores, terms, validation, humap, humap_validation = inputs
+            if gene_hit_rules:
+                gene_hit_rules.check_scores(params, scores, humap)
         except (OSError, ValueError, CalledProcessError) as error:
             parser.error(str(error))
     if not report_paths:
