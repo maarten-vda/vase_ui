@@ -8,7 +8,7 @@ goa = "goa_human.gaf.gz"
 go = "go.json"
 
 [humap]
-proband_scaling = true
+proband_exponent = 1.0
 alpha = 0.4
 minimum_interaction_score = 0.0
 degree_exponent = 0.5
@@ -16,7 +16,7 @@ max_iterations = 100
 tolerance = 1e-6
 
 [go]
-proband_scaling = true
+proband_exponent = 1.0
 frequency_exponent = 1.0
 annotation_exponent = 1.0
 # Molecular function, biological process, cellular component
@@ -64,6 +64,7 @@ variant_quality_bin_width = 5
 outer_folds = 5
 inner_folds = 5
 random_seed = 42
+proband_recovery_weight = 0.5
 partial_auc_limit = 0.10
 # Round zero tests the grid. Use zero refinement rounds for grid search alone.
 refinement_rounds = 3
@@ -77,14 +78,14 @@ refinement_min_gain = 0.0001
 
 # Candidate grids. Use a one-element list to fix a setting during search.
 [optimisation.humap]
-proband_scaling = [true, false]
+proband_exponent = [0.0, 0.25, 0.5, 0.75, 1.0]
 alpha = [0.4, 0.2, 0.6, 0.8]
 minimum_interaction_score = [0.0, 0.1, 0.5]
 degree_exponent = [0.5, 0.25, 0.75]
 # The solver uses the fixed tolerance and max_iterations from [humap].
 
 [optimisation.go]
-proband_scaling = [true, false]
+proband_exponent = [0.0, 0.25, 0.5, 0.75, 1.0]
 frequency_exponent = [1.0, 0.0, 0.5, 1.25]
 annotation_exponent = [1.0, 0.0, 0.5, 1.25]
 aspect_weights = [

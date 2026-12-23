@@ -140,10 +140,10 @@ def aspect_folds(folds):
     for aspect in ASPECTS:
         fields = {f"{aspect}_{k}": k for k in RANK_FIELDS}
         if fields.keys() <= set(folds.columns):
-            yield aspect, folds[["n_candidates", *fields]].rename(columns=fields)
+            yield aspect, folds.filter(items=["n_candidates", "proband_count", *fields]).rename(columns=fields)
 
 
-def recovery_curve(evaluated: pd.DataFrame, percentages: np.ndarray) -> np.ndarray:
+def recovery_curve(evaluated: pd.DataFrame, percentages: np.ndarray, weights=None) -> np.ndarray:
     """Expected fraction recovered at each cutoff with ties broken uniformly.
 
     Interpolate within rank intervals, so an entirely tied ranking follows
@@ -153,4 +153,4 @@ def recovery_curve(evaluated: pd.DataFrame, percentages: np.ndarray) -> np.ndarr
     high = evaluated["rank_max"].to_numpy()
     cutoffs = percentages[:, None] * evaluated["n_candidates"].to_numpy() / 100
     fractions = np.clip((cutoffs - low) / (high - low), 0, 1)
-    return 100 * fractions.mean(axis=1)
+    return 100 * np.average(fractions, axis=1, weights=weights)

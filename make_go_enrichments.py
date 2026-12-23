@@ -11,7 +11,7 @@ import pandas as pd
 
 from vase_ui.go_validation import ASPECTS, GoModel, add_mango_percentile, companion_paths, term_counts
 from vase_ui.params import load_params
-from vase_ui.scoring import Seeds, read_genes
+from vase_ui.scoring import Seeds, read_genes, training_weights
 from vase_ui import aliases as identifiers
 from vase_ui.reference_data import load_gene_map, uniprot_from_gene_name
 
@@ -244,10 +244,8 @@ def main() -> None:
             genes = read_genes(args.input, gene_map=load_gene_map(), offline=args.offline)
         annotations = preload_goa(params["references"]["goa"])
         labels = preprocess_json(params["references"]["go"])
-        count_genes = genes
-        if not params["go"]["proband_scaling"]:
-            count_genes = genes.drop_duplicates(subset=[2]).copy()
-            count_genes[1] = 1
+        count_genes = genes.groupby(2, as_index=False, sort=False).agg({0: "first", 1: "sum"})
+        count_genes[1] = training_weights(count_genes[1].to_numpy(), params["go"])
         counts = _count_terms(count_genes, annotations, labels)
         _write_scores(counts, args.output, annotations, labels, genes, params["go"])
     except (OSError, ValueError) as error:

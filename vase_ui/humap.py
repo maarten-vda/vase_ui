@@ -84,7 +84,7 @@ def generate_scores(genes, path, params):
     settings = params["humap"]
     seeds = Seeds(genes, model.keys, model.missing_status)
     weights = training_weights(seeds.weights, settings)
-    raw = model.score(weights, settings)
+    raw = model.score(seeds.weights, settings)
     folds = leave_one_out(model, seeds, settings, "humap_score")
     proteins = reference_data.load_uniprot_db()
     scores = pd.DataFrame({

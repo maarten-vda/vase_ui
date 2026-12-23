@@ -89,9 +89,14 @@ The RWR search tables include `mean_iterations` over converged inner fits. Selec
 
 Use one or both generation flags with bare `--optimise` to supply model-specific training lists. Add `--input` and `--ped` to generate reports using the selected settings in the same run. Reuse the compact `go/scores.tsv` and `humap/scores.tsv` saved by optimisation. For full annotation tables and leave-one-out validation, use `--params tuning/optimised_params.toml` when generating scores later. The exported file includes resolved reference paths. Update those paths if moving to another environment.
 
-Both models default to `proband_scaling = true`. Both search grids include `proband_scaling = [true, false]` on identical folds. With scaling, GO terms receive summed proband counts and RWR restart probabilities are proportional to counts. Without scaling each mapped accession contributes one vote after combining aliases. Evaluation gives each held-out accession equal weight in both cases. This removes the effect of unequal counts but complexes with more distinct seed proteins can still contribute more weight.
+Both models weight each training accession by its summed count raised to `proband_exponent`. The ordinary scoring default is 1 (linear). Optimisation starts with 0, 0.25, 0.5, 0.75 and 1. Zero gives one vote to each training accession. Legacy `proband_scaling` booleans remain supported. With a one-column list all exponents are equivalent and the first wins ties.
 
-Use a two-column input with varying counts to compare the modes. With a one-column list they coincide and the default grid favours scaling on an exact tie between otherwise identical trials. Inspect `proband_scaling` in `parameter_search.tsv` and `inner_searches.tsv` for each design. The selected mode is saved separately for each model in `optimised_params.toml`.
+In `[optimisation]`, `proband_recovery_weight = 0.5` gives equal weight to gene and proband partial AUC. Set it to 0 for gene-only selection or 1 for proband-only selection. Gene recovery counts each held-out accession once. Proband recovery weights it by its original count, regardless of the training exponent. This estimates unique proband recovery only if each person contributes once. Existing calibrated recovery cutoffs remain gene-based.
+
+* `objective_optima.tsv` reports the best refittable trial for each objective among the shared trials. Refinement follows the configured objective, which supplies `optimised_params.toml`. Compare the `outer_` columns for nested performance estimates. Each outer fold selects its own winners using only inner folds.
+* `recurrence_recovery.tsv` splits outer recovery by 1, 2–3, 4–9 and 10+ probands for each selection rule. Empty strata are omitted.
+* `recovery_tradeoff.pdf` and PNG show the full-panel tuning frontier, pooled outer curves and recurrence curves for the configured rule. `pareto_frontier.tsv` gives one representative per nondominated score pair.
+
 
 ## Adaptive refinement
 
@@ -106,7 +111,7 @@ refinement_min_gain = 0.0001
 
 Round zero tests the initial combinations. Each subsequent round takes the highest-scoring eligible combinations seen so far and tries midpoints to their nearest tested values on each continuous axis. It tests both single and simultaneous changes within the initial bounds. For example, a winning restart probability of 0.4 between 0.2 and 0.6 leads to trials at 0.3 and 0.5. Each combination is evaluated once per search on the same inner splits. The outer test ranks never guide refinement.
 
-MANGO refines the frequency and annotation exponents. huMAP-RWR refines restart probability, minimum interaction score and degree exponent. Proband scaling stays discrete. By default, each centre also retains its GO aspect weight profile.
+MANGO refines the frequency and annotation exponents. huMAP-RWR refines restart probability, minimum interaction score and degree exponent. Both models also refine the proband exponent. By default, each centre also retains its GO aspect weight profile.
 
 ### Refining MANGO weights
 

@@ -145,10 +145,14 @@ in this release and does not establish that a protein acts alone.
   extra trials near promising settings do not skew these averages. Missing
   trials can change the averages. For RWR, mean_iterations in parameter_search.tsv
   records the cost of converged fits at the fixed solver accuracy.
-  Compare proband scaling on and off with other parameters held fixed to assess
+  Compare proband exponents with other parameters held fixed to assess
   the effect of frequent diagnoses. Equal accession weights still allow several
   proteins from one complex to contribute. A one-column panel cannot distinguish
-  the two modes.
+  exponents.
+* **recovery_tradeoff** shows the Pareto frontier of gene and proband partial
+  AUCs on full-panel tuning folds. The two recovery panels use held-out outer
+  ranks for the configured objective. Recurrence group sizes count accessions.
+  Compare outer scores for all three selection rules in objective_optima.tsv.
 * **parameter_stability** shows whether different training subsets select the
   same settings as the full panel. Fixed settings and tied scores can make a
   parameter look stable even if it has little effect.

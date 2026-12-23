@@ -51,7 +51,7 @@ def _valid(name, value):
         return isinstance(value, str) and value.strip()
     if name in ("alpha", "partial_auc_limit"):
         return number(value) and 0 < value <= 1
-    if name in ("minimum_interaction_score", "degree_exponent"):
+    if name in ("minimum_interaction_score", "degree_exponent", "proband_exponent", "proband_recovery_weight"):
         return number(value) and 0 <= value <= 1
     if name == "tolerance":
         return number(value) and 0 < value < 1
@@ -101,6 +101,10 @@ def _merge(defaults, custom, section=""):
         name = f"{section}.{key}" if section else key
         # Leave optional plot selections out of snapshots unless explicitly supplied.
         legacy_solver = section == "optimisation.humap" and key in ("tolerance", "max_iterations")
+        if key == "proband_scaling" and "proband_exponent" in defaults:
+            defaults.pop("proband_exponent")
+            defaults[key] = value
+            continue
         if key not in defaults and name != "plots.include" and not legacy_solver:
             raise ValueError(f"Unknown parameter {name}")
         if isinstance(defaults.get(key), dict):

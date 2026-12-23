@@ -14,26 +14,38 @@ from .params import RECOVERY_SCORES, RECOVERY_SECTIONS, RECOVERY_TARGETS, write_
 from .scoring import Seeds, read_genes, retrieval, score_fingerprint
 
 
-def partial_auc(folds, limit):
+def partial_auc(folds, limit, weights=None):
     """Exact normalised area under the piecewise linear tie-aware recovery curve."""
     n = folds["n_candidates"].to_numpy()
     low = (folds["rank_min"].to_numpy() - 1) / n
     high = folds["rank_max"].to_numpy() / n
-    return _rank_auc(low, high, limit)
+    return _rank_auc(low, high, limit, weights)
 
 
-def _rank_auc(low, high, limit):
+def _rank_auc(low, high, limit, weights=None):
     width = np.clip(limit - low, 0, high - low)
     area = width ** 2 / (2 * (high - low)) + np.maximum(limit - high, 0)
-    return float(area.mean() / limit)
+    return float(np.average(area, weights=weights) / limit)
 
 
 def metrics(folds, params):
     thresholds = params["validation"]["recovery_thresholds"]
     recovery = recovery_curve(folds, np.asarray(thresholds))
-    return dict(partial_auc=partial_auc(folds, params["optimisation"]["partial_auc_limit"]),
-                median_rank_percent=folds.rank_percent.median(),
-                **{f"recovery_top_{cut:g}pct": value for cut, value in zip(thresholds, recovery)})
+    config = params["optimisation"]
+    limit = config["partial_auc_limit"]
+    gene = partial_auc(folds, limit)
+    result = dict(partial_auc=gene, median_rank_percent=folds.rank_percent.median(),
+                  **{f"recovery_top_{cut:g}pct": value for cut, value in zip(thresholds, recovery)})
+    if "proband_count" not in folds:
+        return result  # Legacy caches do not contain recurrence data.
+    counts = folds.proband_count
+    proband = partial_auc(folds, limit, counts)
+    weighted = recovery_curve(folds, np.asarray(thresholds), counts)
+    weight = config.get("proband_recovery_weight", .5)
+    result.update(partial_auc=(1 - weight) * gene + weight * proband,
+                  gene_partial_auc=gene, proband_partial_auc=proband,
+                  **{f"proband_recovery_top_{cut:g}pct": value for cut, value in zip(thresholds, weighted)})
+    return result
 
 
 RECOVERY_LABELS = {"go": "MANGO", "F": "MANGO_F", "P": "MANGO_P", "C": "MANGO_C", "humap": "huMAP"}
@@ -107,7 +119,7 @@ def splits(indices, count, rng, blocks=None):
 
 
 MODEL_FIELDS = {"alpha", "degree_exponent", "minimum_interaction_score", "tolerance", "max_iterations",
-                "frequency_exponent", "annotation_exponent", "aspect_weights", "proband_scaling"}
+                "frequency_exponent", "annotation_exponent", "aspect_weights", "proband_scaling", "proband_exponent"}
 
 
 def trial_key(settings):
@@ -137,6 +149,8 @@ def grid(settings, baseline, *, refine_weights=False):
                  "alpha", "tolerance", "max_iterations")
     else:
         names = ("frequency_exponent", "annotation_exponent", "proband_scaling", "aspect_weights")
+    if "proband_scaling" not in settings:
+        names = tuple("proband_exponent" if k == "proband_scaling" else k for k in names)
     trials = {}
     for values in product(*(settings[k] for k in names)):
         trial = dict(zip(names, values))
@@ -152,6 +166,8 @@ def neighbours(trials, centres, *, weight_step=None):
     """Bisect adjacent intervals on each continuous axis, including joint moves."""
     names = (("minimum_interaction_score", "degree_exponent", "alpha") if "alpha" in trials[0]
              else ("frequency_exponent", "annotation_exponent"))
+    if "proband_exponent" in trials[0]:
+        names += ("proband_exponent",)
     axes = {k: sorted({t[k] for t in trials}) for k in names}
     seen = {trial_key(t) for t in trials}
     for centre in centres:
@@ -193,7 +209,8 @@ def evaluate(model, seeds, folds, trials, params):
                 continue
             if isinstance(model, Humap):
                 iterations[i].append(model.last_iterations)
-            results[i].extend(retrieval(scores, weights, held))
+            results[i].extend(dict(rank, proband_count=seeds.weights[j])
+                              for j, rank in zip(held, retrieval(scores, weights, held), strict=True))
     rows = []
     for i, settings in enumerate(trials):
         row = dict(**settings, status="nonconvergent" if i in failed else "evaluated")
@@ -232,7 +249,7 @@ def _rank_differences(model, seeds, folds, settings, limit):
             np.concatenate(owners) if owners else np.empty(0, dtype=np.intp))
 
 
-def best_weight_mix(model, seeds, folds, settings, limit, units, incumbent):
+def best_weight_mix(model, seeds, folds, settings, limit, units, incumbent, weight=.5):
     """Find a strict improvement or rule one out on the full integer simplex.
 
     For each held-out protein, the number of competitors strictly ahead and
@@ -240,6 +257,8 @@ def best_weight_mix(model, seeds, folds, settings, limit, units, incumbent):
     counts independently over a region gives an upper bound on partial AUC.
     """
     counts, ahead, tied, delta, owners = _rank_differences(model, seeds, folds, settings, limit)
+    recurrence = np.concatenate([seeds.weights[held] for _, held in folds])
+    objective_weights = (1 - weight) + weight * recurrence / recurrence.mean()
     winner = None
     regions = 0
 
@@ -254,7 +273,7 @@ def best_weight_mix(model, seeds, folds, settings, limit, units, incumbent):
         lower = offset + df * np.where(df < 0, f1, f0) + dp * np.where(dp < 0, p1, p0)
         fixed_ahead = strict + np.bincount(owner[lower > 0], minlength=len(counts))
         fixed_equal_or_ahead = inclusive + np.bincount(owner[lower >= 0], minlength=len(counts))
-        bound = _rank_auc(fixed_ahead / counts, fixed_equal_or_ahead / counts, limit)
+        bound = _rank_auc(fixed_ahead / counts, fixed_equal_or_ahead / counts, limit, objective_weights)
         if bound <= incumbent:
             return
         # A guaranteed tie-or-win can still become a strict win. Carry
@@ -285,7 +304,7 @@ def best_weight_mix(model, seeds, folds, settings, limit, units, incumbent):
     return winner, regions
 
 
-def search(model, seeds, indices, initial, params, rng, blocks=None):
+def search(model, seeds, indices, initial, params, rng, blocks=None, comparison_scores=None):
     config = params["optimisation"]
     folds = list(splits(indices, config["inner_folds"], rng, blocks))
     trials, rows = [], []
@@ -320,12 +339,13 @@ def search(model, seeds, indices, initial, params, rng, blocks=None):
         checked = set()
         for i in ranking.copy():
             settings = trials[i]
-            key = (settings["frequency_exponent"], settings["annotation_exponent"], settings["proband_scaling"])
+            key = (settings["frequency_exponent"], settings["annotation_exponent"],
+                   settings.get("proband_exponent", settings.get("proband_scaling")))
             if key in checked:
                 continue
             checked.add(key)
             mix, regions = best_weight_mix(model, seeds, folds, settings, config["partial_auc_limit"],
-                                           config["aspect_weight_units"], best)
+                                           config["aspect_weight_units"], best, config.get("proband_recovery_weight", .5))
             rows[i]["weight_grid_regions"] = regions
             if mix is not None:
                 trial = dict(settings, aspect_weights=mix)
@@ -339,16 +359,29 @@ def search(model, seeds, indices, initial, params, rng, blocks=None):
                 break
 
     table = pd.DataFrame(rows)
-    # Check convergence with the full training set, without consulting any held-out ranks.
-    for i in ranking:
-        try:
-            scores = model.score(seeds.training(indices), trials[i])
-        except ConvergenceError:
-            table.loc[i, "status"] = "nonconvergent on refit"
-            continue
-        table["selected"] = table.index == i
-        return trials[i], scores, table
-    raise ValueError("No hu.MAP setting converged on refit. Increase max_iterations.")
+    # Refit the configured winner last so the GO cache matches its scores.
+    training = seeds.training(indices)
+    last_refit = None
+    for objective, metric in (("gene", "gene_partial_auc"), ("proband", "proband_partial_auc"),
+                              ("combined", "partial_auc")):
+        eligible = table[table.status == "evaluated"].sort_values(metric, ascending=False, kind="stable")
+        for i in eligible.index:
+            try:
+                if i != last_refit:
+                    scores = model.score(training, trials[i])
+                    last_refit = i
+            except ConvergenceError:
+                last_refit = None
+                table.loc[i, "status"] = "nonconvergent on refit"
+                continue
+            column = "selected" if objective == "combined" else f"{objective}_selected"
+            table[column] = table.index == i
+            if objective != "combined" and comparison_scores is not None:
+                comparison_scores[objective] = (i, scores.copy())
+            break
+        else:
+            raise ValueError("No hu.MAP setting converged on refit. Increase max_iterations.")
+    return trials[i], scores, table
 
 
 def nested_cv(model, seeds, name, params, blocks=None, *, on_refit=None):
@@ -364,16 +397,21 @@ def nested_cv(model, seeds, name, params, blocks=None, *, on_refit=None):
         raise ValueError("Each outer training set needs two accessions. Increase outer_folds.")
     for fold, (train, held) in enumerate(outer, 1):
         print(f"{name} {design} outer fold {fold}/{len(outer)} ({len(trials)} initial settings)", flush=True)
-        settings, scores, table = search(model, seeds, train, trials, params, rng, blocks)
+        alternatives = {}
+        settings, scores, table = search(model, seeds, train, trials, params, rng, blocks, alternatives)
         winner = table.index[table.selected][0]
         searches.append(table.assign(outer_fold=fold))
         training = seeds.training(train)
-        ranks = retrieval(scores, training, held)
+        ranks = list(retrieval(scores, training, held))
+        for objective, (trial, alternative) in alternatives.items():
+            for rank, other in zip(ranks, retrieval(alternative, training, held), strict=True):
+                rank[f"{objective}_trial"] = trial
+                rank.update({f"{objective}_{k}": v for k, v in other.items() if k.startswith("rank")})
         components = (model.aspect_retrieval(training, held, settings) if name == "go"
                       else ({} for _ in held))
         for i, rank, extra in zip(held, ranks, components, strict=True):
             rows.append(dict(outer_fold=fold, trial=winner, Key=model.keys[i], Gene=seeds.names[i],
-                             n_training=len(train), score=scores[i], **rank, **extra))
+                             n_training=len(train), proband_count=seeds.weights[i], score=scores[i], **rank, **extra))
     # Outer results estimate performance only. Repeat selection on all accessions for deployment.
     print(f"{name} {design} full-panel search", flush=True)
     winner, scores, final = search(model, seeds, seeds.indices, trials, params, rng, blocks)
@@ -527,7 +565,7 @@ def plot_optimisation(root, name, final, inner, outer, limit, seed):
     search_ax.scatter(winner.trial, winner.partial_auc, color=orange, marker="*",
                       s=145, label=f"Selected trial {winner.trial.iloc[0]}", zorder=4)
     search_ax.set(title="A   Parameter search", xlabel="Trial ID in parameter_search.tsv",
-                  ylabel=f"Normalised partial AUC (top {cutoff:g}%)", ylim=(-.03, 1.05))
+                  ylabel=f"Selection partial AUC (top {cutoff:g}%)", ylim=(-.03, 1.05))
     search_ax.locator_params(axis="x", integer=True)
     search_ax.legend(loc="upper center", bbox_to_anchor=(.5, -.19), fontsize=8, frameon=False,
                      title=f"{len(valid)} of {len(final)} settings eligible", title_fontsize=9)
@@ -538,7 +576,7 @@ def plot_optimisation(root, name, final, inner, outer, limit, seed):
                          label="Individual folds" if fold == 1 else None)
     confidence_band(recovery_ax, outer, x, seed, blue)
     recovery_ax.plot(x, recovery_curve(outer, x), color=blue, lw=2.5,
-                     label=f"Pooled (partial AUC {partial_auc(outer, limit):.3f})")
+                     label=f"Pooled (gene partial AUC {partial_auc(outer, limit):.3f})")
     for aspect, folds in aspect_folds(outer):
         recovery_ax.plot(x, recovery_curve(folds, x), lw=1.4, ls="--", label=ASPECT_NAMES[aspect])
     recovery_ax.plot(x, x, "--", color=orange, label="Random ranking")
@@ -569,6 +607,8 @@ def plot_sensitivity(root, name, final, limit):
         title = "hu.MAP RWR"
         fields = ["alpha", "minimum_interaction_score", "degree_exponent"]
         fields.extend(k for k in ("tolerance", "max_iterations") if table[k].nunique() > 1)
+    if "proband_exponent" in table and table.proband_exponent.nunique() > 1:
+        fields.append("proband_exponent")
     if "proband_scaling" in table and table.proband_scaling.nunique() > 1:
         fields.append("proband_scaling")
         table["proband_scaling"] = table.proband_scaling.map({True: "On", False: "Off"})
@@ -614,6 +654,7 @@ def compare_ranks(model, seeds, outer, baseline, params):
         try:
             scores = model.score(weights, baseline)
             initial = pd.DataFrame(retrieval(scores, weights, held), index=group.index)
+            initial["proband_count"] = group.proband_count
             for key, value in metrics(initial, params).items():
                 summary["default_" + key] = value
             status = "evaluated"
@@ -663,7 +704,7 @@ def plot_comparison(root, name, changes, paired, limit, seed):
         right.plot([0, 1], [row.default_partial_auc, row.optimised_partial_auc], "o-",
                    label=f"Fold {row.outer_fold} (n={row.n_held})")
     right.set_xticks([0, 1], ["Default", "Optimised"])
-    right.set(xlim=(-.2, 1.2), ylabel=f"Normalised partial AUC (top {limit * 100:g}%)")
+    right.set(xlim=(-.2, 1.2), ylabel=f"Selection partial AUC (top {limit * 100:g}%)")
     if len(valid):
         right.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1, 1))
     else:
@@ -753,9 +794,67 @@ def plot_stability(root, name, table):
         fig.savefig(root / f"parameter_stability.{ext}", dpi=300)
 
 
+def recovery_diagnostics(root, name, final, outer, params, plots):
+    """Compare selection rules on outer folds and show full-panel tuning trade-offs."""
+    valid = final[final.status == "evaluated"]
+    points = valid.sort_values(["gene_partial_auc", "proband_partial_auc"], ascending=False)
+    frontier = points[points.proband_partial_auc > points.proband_partial_auc.cummax().shift(fill_value=-1)]
+    frontier.to_csv(root / "pareto_frontier.tsv", sep="\t", index=False)
+    optima, strata = [], []
+    groups = pd.cut(outer.proband_count, [0, 1, 3, 9, np.inf], labels=["1", "2-3", "4-9", "10+"])
+    for objective in ("combined", "gene", "proband"):
+        column = "selected" if objective == "combined" else f"{objective}_selected"
+        winner = valid[valid[column]].iloc[0]
+        ranks = outer.copy()
+        if objective != "combined":
+            for field in ("rank_min", "rank_max", "rank_percent"):
+                ranks[field] = outer[f"{objective}_{field}"]
+        optima.append(dict(objective=objective, **winner.to_dict(),
+                           **{"outer_" + k: v for k, v in metrics(ranks, params).items()}))
+        for label, group in ranks.groupby(groups, observed=True):
+            strata.append(dict(objective=objective, recurrence=label, genes=len(group),
+                               probands=int(group.proband_count.sum()), **metrics(group, params)))
+    pd.DataFrame(optima).to_csv(root / "objective_optima.tsv", sep="\t", index=False)
+    pd.DataFrame(strata).to_csv(root / "recurrence_recovery.tsv", sep="\t", index=False)
+    if not plots:
+        return
+    from matplotlib.figure import Figure
+    fig = Figure(figsize=(15, 4.6), constrained_layout=True)
+    trade, pooled, stratified = fig.subplots(1, 3)
+    exponent = valid["proband_exponent"] if "proband_exponent" in valid else valid.proband_scaling.astype(float)
+    dots = trade.scatter(valid.gene_partial_auc, valid.proband_partial_auc, c=exponent,
+                         vmin=0, vmax=1, s=22, alpha=.8)
+    fig.colorbar(dots, ax=trade, label="Training exponent")
+    trade.plot(frontier.gene_partial_auc, frontier.proband_partial_auc, color="#b54223", label="Pareto frontier")
+    for row, marker, size in zip(optima, ("*", "o", "s"), (160, 100, 60)):
+        trade.scatter(row["gene_partial_auc"], row["proband_partial_auc"], marker=marker,
+                      s=size, facecolors="none", edgecolors="black", label=row["objective"], zorder=4)
+    trade.set(title="Full-panel cross-validation", xlabel="Gene partial AUC", ylabel="Proband partial AUC")
+    x = np.linspace(0, 100 * params["optimisation"]["partial_auc_limit"], 501)
+    pooled.plot(x, recovery_curve(outer, x), label="Genes")
+    pooled.plot(x, recovery_curve(outer, x, outer.proband_count), ls="--", label="Probands")
+    for label, group in outer.groupby(groups, observed=True):
+        unit = "proband" if label == "1" else "probands"
+        stratified.plot(x, recovery_curve(group, x), label=f"{label} {unit} (n={len(group)})")
+    peak = max(line.get_ydata().max() for ax in (pooled, stratified) for line in ax.lines)
+    ymax = min(101, 1.12 * max(x[-1], peak))
+    for ax, title in ((pooled, "Held-out recovery"), (stratified, "Gene recovery by recurrence")):
+        ax.plot(x, x, ":", color="grey", label="Random")
+        ax.set(title=title, xlabel="Top candidates (%)", ylabel="Recovered (%)", xlim=(0, x[-1]), ylim=(0, ymax))
+    for ax in (trade, pooled, stratified):
+        ax.legend(fontsize=8, frameon=False)
+        ax.grid(alpha=.18)
+    model_label = "MANGO" if name == "go" else "hu.MAP RWR"
+    fig.suptitle(f"{model_label} | Gene and proband recovery")
+    for ext in ("pdf", "png"):
+        fig.savefig(root / f"recovery_tradeoff.{ext}", dpi=180)
+
+
 def report_results(root, name, final, inner, outer, changes, paired, params, plots):
     config = params["optimisation"]
     limit, seed = config["partial_auc_limit"], config["random_seed"]
+    if "proband_count" in outer:
+        recovery_diagnostics(root, name, final, outer, params, plots)
     recovery_table(name, outer, params).to_csv(root / "recovery.tsv", sep="\t", index=False)
     if "partner_status" in outer:
         cv.stratify(root, outer, params, plots, "grouped" in outer)
@@ -773,6 +872,8 @@ def report_results(root, name, final, inner, outer, changes, paired, params, plo
     for prefix in ("default", "optimised"):
         ranks = valid.filter(regex=f"^{prefix}_rank").rename(columns=lambda k: k[len(prefix)+1:])
         ranks["n_candidates"] = valid.n_candidates
+        if "proband_count" in outer:
+            ranks["proband_count"] = valid.Key.map(outer.set_index("Key").proband_count)
         scores[prefix] = metrics(ranks, params) if len(valid) else dict.fromkeys(metrics(outer, params), np.nan)
     return [dict(model=name, n_paired=len(valid), n_evaluated=len(outer), metric=k,
                  default=v, optimised=scores["optimised"][k], optimised_minus_default=scores["optimised"][k]-v)

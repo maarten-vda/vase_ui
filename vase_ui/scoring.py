@@ -55,7 +55,8 @@ def read_genes(path, *, offline=False, gene_map=None, aliases=None):
 
 def training_weights(training, settings):
     """Apply weighting after aggregating aliases and masking held-out accessions."""
-    return training if settings.get("proband_scaling", True) else (training > 0).astype(float)
+    exponent = float(settings.get("proband_scaling", settings.get("proband_exponent", 1)))
+    return np.power(training, exponent, where=training > 0, out=np.zeros_like(training, dtype=float))
 
 
 class Seeds:

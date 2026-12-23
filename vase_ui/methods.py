@@ -164,10 +164,11 @@ class MethodsReport:
                          folder / "optimised_params.toml")
             for model in models:
                 figures = ("parameter_stability", "rank_changes", "paired_performance", "stratified_recovery")
-                for stem in (*figures, "scores", "recovery", "outer_validation", "inner_searches", "parameter_search"):
+                for stem in (*figures, "scores", "recovery", "outer_validation", "inner_searches", "parameter_search",
+                             "objective_optima", "recurrence_recovery", "pareto_frontier"):
                     self.outputs(folder / model / f"{stem}.tsv")
                 if self.args["plots"] != "none":
-                    for stem in (*figures, "optimisation", "parameter_sensitivity"):
+                    for stem in (*figures, "optimisation", "parameter_sensitivity", "recovery_tradeoff"):
                         for ext in ("pdf", "png"):
                             self.outputs(folder / model / f"{stem}.{ext}")
 
@@ -284,12 +285,14 @@ class MethodsReport:
             opt = data["parameters"]["optimisation"]
             yield (f"Nested cross-validation grouped training genes by accession with up to {opt['outer_folds']} "
                    f"outer and {opt['inner_folds']} inner folds and seed {opt['random_seed']}. Selection maximised "
-                   f"normalised partial recovery AUC through the top {opt['partial_auc_limit']:.2%} of ranks.")
+                   f"normalised partial recovery AUC through the top {opt['partial_auc_limit']:.2%} of ranks. "
+                   f"Proband-weighted recovery contributed {opt['proband_recovery_weight']:.2%} "
+                   "and equal-accession recovery contributed the remainder.")
             yield (f"Each search started from the configured grid and used up to {opt['refinement_rounds']} "
                    f"rounds of interval bisection around the best {opt['refinement_centres']} settings. "
                    "All rounds reused that search's inner folds. Refinement stopped after two rounds "
                    f"without a cumulative partial AUC gain above {opt['refinement_min_gain']:g}, or when "
-                   "no new settings remained. Proband scaling stayed discrete. "
+                   "no new settings remained. "
                    "The hu.MAP solver tolerance and iteration limit were fixed across trials.")
             if "go" in data["optimisation_baseline"]:
                 if opt["refine_aspect_weights"]:
@@ -319,9 +322,9 @@ class MethodsReport:
                 yield ("Shading shows pointwise 95% percentile intervals from 1,000 bootstrap samples "
                        "of held-out accessions (whole blocks for grouped validation) using the optimisation seed. Paired curves use identical draws. "
                        "Intervals condition on the fitted models. Stability counts outer-fold winners only.")
-            yield ("With proband scaling enabled, each training accession contributed its summed proband "
-                   "count to GO term weights or the hu.MAP restart distribution. With scaling disabled, "
-                   "each training accession contributed one vote. Both modes are equivalent for a one-column list.")
+            yield ("Each training accession contributed its summed count raised to the model's "
+                   "proband exponent. Zero gives equal votes and one gives linear scaling. "
+                   "Proband recovery always used the original held-out counts.")
             for model, settings in data["optimisation_baseline"].items():
                 label = "GO similarity" if model == "go" else "hu.MAP random walk with restart"
                 yield (f"{label} initial settings were `{json.dumps(settings, sort_keys=True)}`. "
